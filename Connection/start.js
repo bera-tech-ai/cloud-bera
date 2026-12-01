@@ -7,6 +7,7 @@ const {
     useMultiFileAuthState,
     DisconnectReason,
     fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     makeCacheableSignalKeyStore,
     jidNormalizedUser
 } = require('@whiskeysockets/baileys')
@@ -439,7 +440,15 @@ const startBot = async () => {
     } else if (global.db.provider === 'postgresql') {
         console.log(chalk.gray('[DB] WhatsApp auth state uses local session files (BERA_DB_AUTH_STATE is disabled)'))
     }
-    const { version } = await fetchLatestBaileysVersion()
+    // WhatsApp rejects the Baileys-repo version once it goes stale
+    // (connection closed with HTTP 405) — ask WhatsApp Web for the
+    // live version first and fall back to the Baileys version.
+    let version
+    try {
+        version = (await fetchLatestWaWebVersion({})).version
+    } catch (_) {
+        version = (await fetchLatestBaileysVersion()).version
+    }
 
     console.log(chalk.yellow(`[BOT] Using WA version ${version.join('.')}`))
 
