@@ -336,10 +336,10 @@ const chat = async (messages, opts = {}) => {
                 break
             }
             // One hanging provider must not eat the whole free budget:
-            // while fallbacks remain, an attempt gets at most ~55% of
+            // while fallbacks remain, an attempt gets at most ~65% of
             // what is left (and never more than its absolute cap).
             const providersLeft = ROUTES[kind].length - index
-            const share = providersLeft > 1 ? Math.floor(remaining * 0.55) : remaining
+            const share = providersLeft > 1 ? Math.floor(remaining * 0.65) : remaining
             const attemptOpts = {
                 ...opts,
                 timeout: Math.max(1500, Math.min(attemptCap(provider, slot), share)),
