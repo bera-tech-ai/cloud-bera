@@ -1,0 +1,997 @@
+{
+  "$": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/evaljs.js"
+    ]
+  },
+  "8ball": {
+    "winner": "Plugins/fun.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "addnote": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "admins": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "aimenu": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Plugins/newpanels.js"
+    ]
+  },
+  "antidel": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "antidelete": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "antilink": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "antispam": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Commands/media.js",
+      "Plugins/grouptools.js"
+    ]
+  },
+  "apk": {
+    "winner": "Plugins/converters.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "bash": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/shellcmd.js"
+    ]
+  },
+  "berahost": {
+    "winner": "Commands/berahost.js",
+    "shadowed": [
+      "Commands/pterodactyl.js",
+      "Plugins/extras.js"
+    ]
+  },
+  "bible": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "blocked": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/privacy.js"
+    ]
+  },
+  "blocklist": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/privacy.js"
+    ]
+  },
+  "botinfo": {
+    "winner": "Commands/pterodactyl.js",
+    "shadowed": [
+      "Plugins/buttons.js"
+    ]
+  },
+  "cmd": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/shellcmd.js"
+    ]
+  },
+  "coin": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "coinflip": {
+    "winner": "Plugins/fun.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "convertmenu": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Plugins/newpanels.js"
+    ]
+  },
+  "create": {
+    "winner": "Commands/bera.js",
+    "shadowed": [
+      "Commands/pterodactyl.js"
+    ]
+  },
+  "createqr": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "currency": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/fun.js"
+    ]
+  },
+  "dare": {
+    "winner": "Plugins/fun.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "define": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "define2": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/copybtns.js"
+    ]
+  },
+  "delallnotes": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "deletenote": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "delnote": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "deploy": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Commands/berahost.js",
+      "Commands/pterodactyl.js",
+      "Plugins/extras.js"
+    ]
+  },
+  "describe": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Commands/gifted.js"
+    ]
+  },
+  "dice": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "dict": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "disappear": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/privacy.js"
+    ]
+  },
+  "ebinary": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "encrypt": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "enhance": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/aitools.js"
+    ]
+  },
+  "eval": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/evaljs.js"
+    ]
+  },
+  "exec": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/evaljs.js"
+    ]
+  },
+  "exportmembers": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "facebook": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "fact": {
+    "winner": "Plugins/fun.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "fancy": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "fb": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "fbdl": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/mediabtns.js"
+    ]
+  },
+  "film": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "frombinary": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "funmenu": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Plugins/newpanels.js"
+    ]
+  },
+  "gcstatus": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/gcstatus.js"
+    ]
+  },
+  "gcstatusimg": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/gcstatus.js"
+    ]
+  },
+  "gen": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Commands/gifted.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "generate": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "getnote": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "getnotes": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "getpp": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/spp.js"
+    ]
+  },
+  "ghrepo": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/github.js"
+    ]
+  },
+  "google": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Commands/gifted.js",
+      "Plugins/converters.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "groupdesc": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "grouplink": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "groupmenu": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Plugins/buttons.js"
+    ]
+  },
+  "groupstats": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "groupstatus": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/gcstatus.js"
+    ]
+  },
+  "hash": {
+    "winner": "Plugins/devtools.js",
+    "shadowed": [
+      "Plugins/texttools.js"
+    ]
+  },
+  "hidetag": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "htag": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "igdl": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/mediabtns.js"
+    ]
+  },
+  "imagine": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Commands/gifted.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "insta": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "instagram": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "invitelink": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "ip": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/fun.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "iplookup": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/fun.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "joke": {
+    "winner": "Plugins/fun.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "js": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/evaljs.js"
+    ]
+  },
+  "kickinactive": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "listadmins": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "listmembers": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "listnotes": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "listusers": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Commands/pterodactyl.js"
+    ]
+  },
+  "livescore": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "locktopic": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "lyric": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "lyrics": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "lyrics2": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/copybtns.js"
+    ]
+  },
+  "members": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "mention": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "mentionall": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "monitor": {
+    "winner": "Commands/tools.js",
+    "shadowed": [
+      "Plugins/monitor.js"
+    ]
+  },
+  "movie": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "music": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Plugins/mediabtns.js"
+    ]
+  },
+  "note": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "notes": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "ocr": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/ocr2.js",
+      "Plugins/ttsocr.js"
+    ]
+  },
+  "password": {
+    "winner": "Commands/tools.js",
+    "shadowed": [
+      "Plugins/fun.js"
+    ]
+  },
+  "play": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Plugins/mediabtns.js"
+    ]
+  },
+  "profilepic": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "qr": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "qrcode": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "quote": {
+    "winner": "Plugins/fun.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "readtext": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/ocr2.js"
+    ]
+  },
+  "remember": {
+    "winner": "Commands/bera.js",
+    "shadowed": [
+      "Plugins/notes.js"
+    ]
+  },
+  "remind": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Plugins/texttools.js"
+    ]
+  },
+  "reminder": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Plugins/texttools.js"
+    ]
+  },
+  "resetlink": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "revokelink": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "roll": {
+    "winner": "Plugins/extras.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "scores": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "screenshot": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "search": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Commands/media.js",
+      "Commands/gifted.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "see": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Commands/gifted.js"
+    ]
+  },
+  "setbhkey": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Commands/pterodactyl.js"
+    ]
+  },
+  "setbio": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/privacy.js"
+    ]
+  },
+  "setdesc": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "setgoodbye": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "setgroupdesc": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "setstatus": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Plugins/privacy.js"
+    ]
+  },
+  "settingsmenu": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Plugins/buttons.js"
+    ]
+  },
+  "setwelcome": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "sh": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/shellcmd.js"
+    ]
+  },
+  "shell": {
+    "winner": "Commands/bera.js",
+    "shadowed": [
+      "Commands/admin.js"
+    ]
+  },
+  "ship": {
+    "winner": "Plugins/fun.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "short": {
+    "winner": "Commands/tools.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "shorten": {
+    "winner": "Commands/tools.js",
+    "shadowed": [
+      "Plugins/extras.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "shortenurl": {
+    "winner": "Commands/tools.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "song": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Plugins/mediabtns.js"
+    ]
+  },
+  "soundcloud": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "spdl": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/mediabtns.js"
+    ]
+  },
+  "ssweb": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "status": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Commands/media.js"
+    ]
+  },
+  "statusview": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/status.js"
+    ]
+  },
+  "sudo": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/sudo.js"
+    ]
+  },
+  "tagadmins": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "tagall": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "terminal": {
+    "winner": "Commands/bera.js",
+    "shadowed": [
+      "Commands/admin.js",
+      "Plugins/shellcmd.js"
+    ]
+  },
+  "tiktok": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "tiktoksearch": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "tinyurl": {
+    "winner": "Commands/tools.js",
+    "shadowed": [
+      "Plugins/extras.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "tobinary": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "tr": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Commands/gifted.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "trans": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "transcribe": {
+    "winner": "Commands/bera.js",
+    "shadowed": [
+      "Plugins/transcribe.js"
+    ]
+  },
+  "translate": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Commands/gifted.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "truth": {
+    "winner": "Plugins/fun.js",
+    "shadowed": [
+      "Plugins/games.js"
+    ]
+  },
+  "tt": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "ttp": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "ttsearch": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/tools.js"
+    ]
+  },
+  "twdl": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/mediabtns.js"
+    ]
+  },
+  "twitter": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "unlocktopic": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "up": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Commands/admin.js"
+    ]
+  },
+  "update": {
+    "winner": "Commands/admin.js",
+    "shadowed": [
+      "Plugins/updater.js"
+    ]
+  },
+  "uptime": {
+    "winner": "Commands/general.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "verse": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "vision": {
+    "winner": "Commands/media.js",
+    "shadowed": [
+      "Commands/gifted.js"
+    ]
+  },
+  "vote": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/buttons.js"
+    ]
+  },
+  "weather": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/extras.js"
+    ]
+  },
+  "webss": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "welcome": {
+    "winner": "Commands/group.js",
+    "shadowed": [
+      "Plugins/grouptools.js"
+    ]
+  },
+  "yts": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "ytsearch": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js",
+      "Plugins/tools.js"
+    ]
+  },
+  "ytv": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  },
+  "ytvideo": {
+    "winner": "Commands/gifted.js",
+    "shadowed": [
+      "Plugins/converters.js"
+    ]
+  }
+}

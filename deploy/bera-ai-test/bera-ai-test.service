@@ -1,0 +1,35 @@
+# Bera AI TEST instance — new number 254787527753, free-model branch (PR #78).
+# Created 2026-12-09 at Bera's request for pairing/testing. Existing bots untouched.
+# Canonical copy lives in ~/workspace/bera-bot/ (persistent); snapshot
+# restores wipe /etc/systemd/system, so bera-test-guard.sh reinstalls
+# this unit from here. Do not edit only the /etc copy.
+[Unit]
+Description=Bera AI WhatsApp bot TEST instance (254787527753, free-model branch)
+After=network.target
+# No start-limit lockout: a crash loop during a network/DB outage must
+# keep retrying (with backoff below) and recover on its own, not give
+# up after 5 tries and wait for a human.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/cloud-bera-test-0787
+ExecStart=/usr/bin/node /home/hatch/workspace/cloud-bera-test-0787/Connection/start.js
+EnvironmentFile=/etc/environment
+Environment=OWNER_NUMBER=254787527753
+# Stable lease owner id: restarts reacquire the DB session lease
+# immediately instead of waiting out the 90s TTL as a "duplicate".
+Environment=BERA_INSTANCE_ID=bera-ai-test-0787527753
+Environment=HOME=/home/hatch
+Environment=PATH=/opt/hatch-image/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Restart=always
+RestartSec=5
+RestartSteps=6
+RestartMaxDelaySec=120
+TimeoutStopSec=30
+KillMode=control-group
+StandardOutput=append:/home/hatch/workspace/bera-bot/bera-test.log
+StandardError=append:/home/hatch/workspace/bera-bot/bera-test.log
+
+[Install]
+WantedBy=default.target

@@ -51,6 +51,8 @@ const PHONE_FILE = path.join(SESSION_DIR, '.phone')
 // ── Socket lifecycle tracking — prevents dual-socket crypto conflicts ──────
 let _activeConn    = null
 let _reconnecting  = false
+let _starting      = false
+let _disconnectStreak = 0
 let _bannerShown   = false
 let _sessionLeaseId = null
 let _sessionLeaseTimer = null
@@ -78,20 +80,47 @@ const databaseAuthEnabled = () => /^(1|true|yes)$/i.test(process.env.BERA_DB_AUT
 const databaseLeaseEnabled = () => /^(1|true|yes)$/i.test(process.env.BERA_DB_SESSION_LEASE || '')
 
 const scheduleReconnect = (delayMs = 5000) => {
-    if (_reconnecting) return
+    if (_reconnecting || _starting || _shutdownStarted) return
     _reconnecting = true
     setTimeout(async () => {
         _reconnecting = false
         await closeActiveConn()
-        startBot().catch(e => {
+        runStartBot()
+    }, delayMs)
+}
+
+// Single entry point for (re)starting the socket. _starting stays true
+// until startBot settles so the watchdog cannot launch a second,
+// concurrent startBot (dual sockets = crypto conflicts) while a slow
+// start (DB init, version fetch) is still in flight. A start that
+// hangs outright is worse than a crash: after START_TIMEOUT_MS the
+// process exits and the supervisor (systemd Restart=always / BeraHost)
+// revives it cleanly instead of the bot sitting offline-but-alive.
+const START_TIMEOUT_MS = 150000
+const runStartBot = () => {
+    if (_starting || _shutdownStarted) return
+    _starting = true
+    const hangTimer = setTimeout(() => {
+        console.error(`[FATAL] startBot did not settle within ${START_TIMEOUT_MS / 1000}s — exiting for supervisor restart`)
+        process.exit(1)
+    }, START_TIMEOUT_MS)
+    hangTimer.unref?.()
+    startBot()
+        .catch(e => {
             console.error('[FATAL]', e.message)
             // Never let the retry chain die: a failed start (e.g. the
             // database briefly unreachable during a network hiccup)
             // schedules another attempt instead of leaving the bot
             // offline until a manual restart.
+            _starting = false
+            clearTimeout(hangTimer)
             scheduleReconnect(15000)
+            return
         })
-    }, delayMs)
+        .finally(() => {
+            _starting = false
+            clearTimeout(hangTimer)
+        })
 }
 
 // ── Connection watchdog ─────────────────────────────────────────────────────
@@ -110,7 +139,7 @@ const ensureConnectionWatchdog = () => {
     const { watchdogAction, probeSocket } = require('../Library/lib/reconnect-watchdog')
     _watchdogTimer = setInterval(async () => {
         try {
-            const action = watchdogAction({ isOnline: _isOnline, reconnecting: _reconnecting, shuttingDown: _shutdownStarted, lastActivityAt: _lastConnActivityAt, probeFailures: _probeFailures, lastProbeAt: _lastProbeAt, now: Date.now() })
+            const action = watchdogAction({ isOnline: _isOnline, reconnecting: _reconnecting || _starting, shuttingDown: _shutdownStarted, lastActivityAt: _lastConnActivityAt, probeFailures: _probeFailures, lastProbeAt: _lastProbeAt, now: Date.now() })
             if (action === 'reconnect') {
                 console.warn('[WATCHDOG] Connection is dead or unreachable — forcing a reconnect')
                 _lastConnActivityAt = Date.now()
@@ -575,12 +604,29 @@ const startBot = async () => {
                 return
             }
 
-            beraLog.warn(`Disconnected (code: ${statusCode}) — reconnecting in 5s...`)
-            scheduleReconnect(5000)
+            if (statusCode === 440) {
+                // connectionReplaced: another process/session took over
+                // this linked device. Reconnecting every 5s just fights
+                // it (the repeated-pairing-code loop seen when two
+                // deployments ran the same number). Back off hard and
+                // say so; the DB session lease prevents this when both
+                // deployments share a session id and have it enabled.
+                _disconnectStreak += 1
+                const delayMs = Math.min(300000, 60000 * _disconnectStreak)
+                beraLog.err(`Session replaced by another instance (440) — backing off ${Math.round(delayMs / 1000)}s. Stop the other deployment on this number.`)
+                scheduleReconnect(delayMs)
+                return
+            }
+
+            _disconnectStreak += 1
+            const backoffMs = Math.min(60000, 5000 * 2 ** Math.min(_disconnectStreak - 1, 4))
+            beraLog.warn(`Disconnected (code: ${statusCode}) — reconnecting in ${Math.round(backoffMs / 1000)}s...`)
+            scheduleReconnect(backoffMs)
         }
 
         if (connection === 'open') {
             _isOnline = true
+            _disconnectStreak = 0
             if (fs.existsSync(PHONE_FILE)) fs.unlinkSync(PHONE_FILE)
             if (!global.botReadyAt) global.botReadyAt = Math.floor(Date.now() / 1000)
             const botJid = jidNormalizedUser(conn.user?.id || '')
@@ -786,7 +832,4 @@ http.createServer((req, res) => {
     console.log(chalk.gray(`[BOT] Health server listening on port ${PORT}`))
 })
 
-startBot().catch(e => {
-    console.error('[FATAL]', e.message)
-    setTimeout(startBot, 10000)
-})
+runStartBot()

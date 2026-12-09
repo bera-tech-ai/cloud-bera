@@ -1,0 +1,6 @@
+[Unit]
+Description=Bera AI test instance boot guard (re-register after snapshot restore)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/hatch/workspace/bera-bot/bera-test-guard.sh

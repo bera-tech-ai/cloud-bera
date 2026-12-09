@@ -24,18 +24,23 @@ try { require('gifted-btns') } catch {}
 const _seenMsgIds = new Set()
 
 const commandFiles = ['general', 'bera', 'group', 'admin', 'media', 'berahost', 'gifted', 'key', 'pterodactyl', 'tools']
-const handlers = commandFiles.map(f => require(`../Commands/${f}`))
+const handlers = commandFiles.map(f => {
+    const handler = require(`../Commands/${f}`)
+    try { handler.__source = `Commands/${f}.js` } catch {}
+    return handler
+})
 
 const loadPlugins = () => {
     const pluginDir = path.resolve('./Plugins')
     if (!fs.existsSync(pluginDir)) return
-    const files = fs.readdirSync(pluginDir).filter(f => f.endsWith('.js') && f !== 'example.js')
+    const files = fs.readdirSync(pluginDir).filter(f => f.endsWith('.js') && f !== 'example.js').sort()
     for (const file of files) {
         try {
             const plugin = require(path.join(pluginDir, file))
             const isFunc = plugin && typeof plugin === 'function'
             const isObj  = plugin && typeof plugin === 'object' && (plugin.command || plugin.commands || plugin.all || plugin.run)
             if (isFunc || isObj) {
+                try { plugin.__source = `Plugins/${file}` } catch {}
                 handlers.push(plugin)
                 console.log(`[PLUGIN] Loaded: ${file}`)
             } else {
@@ -55,21 +60,31 @@ try {
 } catch (e) { console.error('[monitor] init error:', e.message) }
 
 // Phase 2 (§18): strict registry. buildRegistryMap() throws on a Bera-vs-Bera
-// collision in strict mode. Main still has many pre-existing Bera-vs-Bera
-// collisions (see test/phase2-registry.test.js), so startup keeps the first
-// handler and logs every collision loudly instead of silently replacing it;
-// set BERA_STRICT_REGISTRY=1 to fail startup on any collision.
+// collision in strict mode. The 162 pre-existing duplicate registrations are
+// declared explicitly in Library/lib/shadowed-commands.json (winner +
+// shadowed sources, first handler wins — unchanged behaviour), so startup is
+// clean; any NEW or changed duplicate is not in that declaration and still
+// logs loudly here, and fails startup with BERA_STRICT_REGISTRY=1.
 let registryCollisions = []
+let registryShadowed = []
 const buildCommandMap = () => {
-    const { map, collisions } = buildRegistryMap(handlers, { strict: process.env.BERA_STRICT_REGISTRY === '1' })
+    let declaredShadowed = {}
+    try { declaredShadowed = require('../Library/lib/shadowed-commands.json') } catch {}
+    const { map, collisions, shadowed } = buildRegistryMap(handlers, {
+        strict: process.env.BERA_STRICT_REGISTRY === '1',
+        shadowed: declaredShadowed,
+    })
     registryCollisions = collisions
+    registryShadowed = shadowed
     for (const collision of collisions) {
         console.error(`[registry] COLLISION .${collision.name} claimed by ${collision.owners.join(' vs ')} — first handler wins`)
     }
-    if (collisions.length) console.error(`[registry] ${collisions.length} Bera-vs-Bera collision(s); resolve them or set BERA_STRICT_REGISTRY=1 to fail on them`)
+    if (collisions.length) console.error(`[registry] ${collisions.length} undeclared Bera-vs-Bera collision(s); declare them in Library/lib/shadowed-commands.json or set BERA_STRICT_REGISTRY=1 to fail on them`)
+    console.log(`[registry] ${map.size} commands registered; ${shadowed.length} declared shadowed duplicate(s) resolved first-wins`)
     return map
 }
 const getRegistryCollisions = () => registryCollisions
+const getRegistryShadowed = () => registryShadowed
 
 let commandMap = buildCommandMap()
 try {
@@ -4794,4 +4809,4 @@ const findCommands = (query = '', limit = 20) => {
         commands: matches.slice(0, maxResults).map(({ record }) => record) }
 }
 
-module.exports = { handleMessage, handleGroupEvents, handleReaction, handleAntiDelete, handleAntiEdit, runCommand, findCommands, getRegistryCollisions }
+module.exports = { handleMessage, handleGroupEvents, handleReaction, handleAntiDelete, handleAntiEdit, runCommand, findCommands, getRegistryCollisions, getRegistryShadowed }

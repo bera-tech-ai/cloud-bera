@@ -47,6 +47,52 @@ test('collision-alias doc parses and resolves via alias or .beraextra', () => {
     )
 })
 
+test('declared shadowed duplicates resolve first-wins with no collision', () => {
+    const winner = async () => {}
+    winner.__source = 'Commands/group.js'
+    winner.commands = ['tagall', 'kick']
+    const loser = async () => {}
+    loser.__source = 'Plugins/grouptools.js'
+    loser.commands = ['tagall', 'unique']
+    const declared = { tagall: { winner: 'Commands/group.js', shadowed: ['Plugins/grouptools.js'] } }
+    // strict mode must pass: the duplicate is declared, behaviour unchanged
+    const { map, collisions, shadowed } = buildCommandMap([winner, loser], { strict: true, shadowed: declared })
+    assert.equal(collisions.length, 0)
+    assert.equal(map.get('tagall'), winner)
+    assert.equal(map.get('unique'), loser)
+    assert.deepEqual(shadowed, [{ name: 'tagall', winner: 'Commands/group.js', shadowed: 'Plugins/grouptools.js' }])
+})
+
+test('undeclared or changed duplicates still collide (declaration cannot rot)', () => {
+    const winner = async () => {}
+    winner.__source = 'Commands/group.js'
+    winner.commands = ['tagall']
+    const newcomer = async () => {}
+    newcomer.__source = 'Plugins/newthing.js'
+    newcomer.commands = ['tagall']
+    const declared = { tagall: { winner: 'Commands/group.js', shadowed: ['Plugins/grouptools.js'] } }
+    const { collisions } = buildCommandMap([winner, newcomer], { strict: false, shadowed: declared })
+    assert.equal(collisions.length, 1)
+    assert.throws(
+        () => buildCommandMap([winner, newcomer], { strict: true, shadowed: declared }),
+        RegistryCollisionError,
+    )
+    // winner changed (load order flipped) is also a real collision
+    const flipped = buildCommandMap([newcomer, winner], { strict: false, shadowed: declared })
+    assert.equal(flipped.collisions.length, 1)
+})
+
+test('shadowed-commands.json is well-formed', () => {
+    const declared = require('../Library/lib/shadowed-commands.json')
+    const names = Object.keys(declared)
+    assert.ok(names.length >= 100, `expected >=100 declared duplicates, got ${names.length}`)
+    for (const [name, decl] of Object.entries(declared)) {
+        assert.ok(decl.winner, `${name} missing winner`)
+        assert.ok(Array.isArray(decl.shadowed) && decl.shadowed.length, `${name} missing shadowed`)
+        assert.ok(!decl.shadowed.includes(decl.winner), `${name} winner also shadowed`)
+    }
+})
+
 test('help is generated from the effective registry', () => {
     const { map } = buildCommandMap([handlerA], { strict: false })
     const help = generateHelp(map, { prefix: '.' })
