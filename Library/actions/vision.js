@@ -24,10 +24,33 @@ const VISION_CHECKED_AT = '2026-11-27'
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
 const VISION_UNAVAILABLE_MESSAGE =
-    'Image analysis is unavailable right now: the vision provider (Casper Qwen) could not be reached or returned an error — verified working 2026-11-27, so this may be temporary. ' +
+    'Image analysis is unavailable right now: every vision provider (Gemini, Groq, Casper Qwen) failed or could not be reached, so this may be temporary. ' +
     'Alternative: use .ocr to read text from the image.'
 
 const qwenEnabled = () => process.env.BERA_VISION_QWEN !== '0'
+
+// ── Most-recent image per chat ───────────────────────────────────────────────
+// "Agent whats this" sent right after an unquoted photo carries no image of
+// its own. Remember each chat's latest image message (key + raw message, so
+// bytes can be downloaded on demand) for a short window; the image-question
+// dispatch falls back to it when nothing is quoted or attached.
+const RECENT_IMAGE_TTL_MS = 10 * 60 * 1000
+const recentImages = new Map()
+
+const rememberRecentImage = (chat, entry) => {
+    if (!chat || !entry?.key || !entry?.message) return
+    recentImages.set(chat, { ...entry, at: Date.now() })
+    if (recentImages.size > 200) recentImages.delete(recentImages.keys().next().value)
+}
+
+const getRecentImage = (chat, maxAgeMs = RECENT_IMAGE_TTL_MS) => {
+    const hit = recentImages.get(chat)
+    if (!hit) return null
+    if (Date.now() - hit.at > maxAgeMs) { recentImages.delete(chat); return null }
+    return hit
+}
+
+const _resetRecentImages = () => recentImages.clear()
 
 // Free-model vision (Gemini native → Groq Qwen) runs first when keys exist;
 // Casper Qwen remains the fallback. BERA_VISION_QWEN=0 still disables the
@@ -72,19 +95,23 @@ const legacyVision = async (dataUriOrUrl, question) => {
     return result.success ? { success: true, result: result.text, provider: 'legacy-vision' } : { success: false, error: result.error }
 }
 
-const analyzeImageFromBuffer = async (buffer, question = 'Describe this image in detail.') => {
+const analyzeImageFromBuffer = async (buffer, question = 'Describe this image in detail.', mime = 'image/jpeg') => {
     if (!buffer || !Buffer.isBuffer(buffer)) return { success: false, error: 'No image supplied.' }
     if (buffer.length > MAX_IMAGE_BYTES) return { success: false, error: 'Image is too large to analyse (over 8 MB).' }
+    const safeMime = /^image\/[\w.+-]+$/.test(String(mime || '')) ? mime : 'image/jpeg'
 
-    const free = await freeVision(buffer, question, 'image/jpeg')
+    const free = await freeVision(buffer, question, safeMime)
     if (free) return free
 
     if (qwenEnabled()) {
+        const t0 = Date.now()
         try {
-            const result = await qwenVision(buffer, question)
+            const result = await qwenVision(buffer, question, safeMime)
+            console.log(`[BRAIN] kind=vision casper/qwen ${result.success ? 'ok' : 'failed'} ${Date.now() - t0}ms`)
             if (result.success) return result
             console.error('[VISION] Qwen failed:', result.error)
         } catch (e) {
+            console.log(`[BRAIN] kind=vision casper/qwen failed (${e.response?.status || e.name || 'error'}) after ${Date.now() - t0}ms`)
             console.error('[VISION] Qwen failed:', e.response?.status || e.message)
         }
     }
@@ -134,4 +161,4 @@ const analyzeImageFromUrl = async (imageUrl, question = 'Describe this image in 
     }
 }
 
-module.exports = { analyzeImageFromBuffer, analyzeImageFromUrl, visionStatus, VISION_UNAVAILABLE_MESSAGE, VISION_CHECKED_AT }
+module.exports = { analyzeImageFromBuffer, analyzeImageFromUrl, visionStatus, VISION_UNAVAILABLE_MESSAGE, VISION_CHECKED_AT, rememberRecentImage, getRecentImage, _resetRecentImages }

@@ -960,6 +960,19 @@ const handleMessage = async (conn, rawMsg) => {
         const noPrefix = global.db?.data?.settings?.noPrefix || false
         const rawText = m.text?.trim() || ''
 
+        // Remember the chat's most recent image so a follow-up question
+        // ("Agent whats this") can see it. Must run before the fromMe guard
+        // below, which drops trigger-less self-chat photos.
+        if (m.message?.imageMessage) {
+            try {
+                require('../Library/actions/vision').rememberRecentImage(m.chat, {
+                    key: m.key,
+                    message: m.message,
+                    mimetype: m.mimetype || m.message.imageMessage.mimetype || 'image/jpeg'
+                })
+            } catch {}
+        }
+
         // ChatBera style learning was removed on 2026-11-26 at Bera's
         // request, together with the training in ChatBera replies (it now
         // answers in plain English / Kiswahili / a natural mix). Bot-sent

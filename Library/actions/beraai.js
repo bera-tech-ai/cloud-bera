@@ -652,32 +652,43 @@ const preDispatch = async (text, m, conn) => {
         }
     }
 
-    // ── "What do you see" on a quoted / attached image ─────────────────────
-    // The agent loop only receives text, so a quoted image never reaches the
-    // model — it used to deflect to group/workspace talk. Download the image
-    // and OCR it (Tesseract works locally). True vision is down: the Xcasper
-    // provider 401s on its own auth, verified live again 2026-11-24 — so say
-    // so plainly instead of inventing a description.
+    // ── "What do you see" on a quoted / attached / just-sent image ─────────
+    // The agent loop and fast chat only receive text, so an image never
+    // reaches the model through them. Download the actual bytes — quoted
+    // image first, then an image attached to this message (caption), then
+    // the chat's most recent image ("Agent whats this" right after a photo)
+    // — and run true vision: Gemini native → Groq Qwen → Casper Qwen.
+    // OCR is last resort only, labelled as text-reading, never as seeing.
     const imageQuestion = parseImageQuestion(t)
     const quotedImage = m?.quoted && (/image/.test(m.quoted?.mimetype || '') || !!m.quoted?.message?.imageMessage)
     const ownImage = !!m?.message?.imageMessage
-    if (imageQuestion && (quotedImage || ownImage)) {
+    const recentImage = (!quotedImage && !ownImage && imageQuestion)
+        ? require('./vision').getRecentImage(m?.chat)
+        : null
+    if (imageQuestion && (quotedImage || ownImage || recentImage)) {
         try {
             const { downloadMediaMessage } = require('@whiskeysockets/baileys')
-            const target = quotedImage ? m.quoted : m
+            const target = quotedImage ? m.quoted : ownImage ? m : recentImage
             const buf = (target?.key && target?.message)
                 ? await downloadMediaMessage({ key: target.key, message: target.message }, 'buffer', {}).catch(() => null)
                 : await downloadMediaMessage(target, 'buffer', {}).catch(() => null)
             if (!buf) return { success: false, reply: '❌ I could not download that image. Try sending it again.' }
+            const mime = target?.mimetype || target?.message?.imageMessage?.mimetype || 'image/jpeg'
+            const { analyzeImageFromBuffer } = require('./vision')
+            const seen = await analyzeImageFromBuffer(buf, imageQuestion.question, mime)
+            if (seen?.success && seen.result) {
+                return { success: true, reply: `👁️ ${seen.result}` }
+            }
+            console.error('[VISION] All providers failed for image question:', seen?.error || 'unknown')
             const Tesseract = require('tesseract.js')
             const { data: { text } } = await Tesseract.recognize(buf, 'eng', { logger: () => {} })
             const found = String(text || '').trim()
             if (found) {
-                return { success: true, reply: `👁️ *What I can read in this image:*\n\n${found.slice(0, 1500)}\n\n_I can't truly see images — my vision provider is down (its own login fails, checked today). What I did was read the text in the picture. If it has no words in it, describe it yourself and ask me about that._` }
+                return { success: true, reply: `👁️ *What I can read in this image:*\n\n${found.slice(0, 1500)}\n\n_My vision providers all failed just now, so I read the text in the picture instead of truly seeing it. Try asking again in a moment._` }
             }
-            return { success: true, reply: '👁️ I can\'t see this image properly — my vision provider is down (its own login fails, checked today), and there is no readable text in it for me to read instead.\n\nIf it has words in it, try `.ocr` on it. Otherwise describe what is in it and ask me about that.' }
+            return { success: true, reply: '👁️ I couldn\'t analyse that image — every vision provider failed just now, and there is no readable text in it for me to read instead.\n\nTry asking again in a moment, or use `.ocr` if it has words in it.' }
         } catch (e) {
-            return { success: false, reply: `❌ Could not read that image: ${e.message}` }
+            return { success: false, reply: `❌ Could not analyse that image: ${e.message}` }
         }
     }
 
@@ -3968,6 +3979,7 @@ module.exports = {
     generateAdvancedReply,
     generateSimpleReply,
     generateFastReply,
+    _preDispatch: preDispatch,
     buildChatBeraSystemPrompt,
     resolveChatBeraProfile,
     pushHistory,

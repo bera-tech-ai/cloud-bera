@@ -18,7 +18,7 @@
 // attempt gets min(per-provider cap, time left), and ~8s is reserved
 // for the Casper fallback so a slow free provider can never eat the
 // whole minute the way the first live test did.
-//   vision                 Gemini Hydrogen → Groq Qwen (caller then falls back to Casper Qwen)
+//   vision                 Gemini Flash-Lite → Groq Qwen (caller then falls back to Casper Qwen)
 //   voice notes            Groq Whisper (caller falls back to Casper Whisper)
 //
 // Keys come from the environment only (GEMINI_API_KEY, GROQ_API_KEY,
@@ -47,6 +47,10 @@ const env = (name, fallback) => {
 const MODELS = {
     geminiLite: () => env('BERA_MODEL_GEMINI_LITE', 'gemini-3.5-flash-lite'),
     geminiHard: () => env('BERA_MODEL_GEMINI_HARD', 'gemini-4-hydrogen'),
+    // Vision on Flash-Lite, not Hydrogen: measured 2026-12-09, Hydrogen
+    // vision timed out at 30s (overloaded, ~20 RPD) while Flash-Lite
+    // answered the same image in 1.9s.
+    geminiVision: () => env('BERA_MODEL_GEMINI_VISION', 'gemini-3.5-flash-lite'),
     groqChat: () => env('BERA_MODEL_GROQ_CHAT', 'qwen/qwen3.8-27b'),
     groqFast: () => env('BERA_MODEL_GROQ_FAST', 'openai/gpt-oss-20b'),
     groqHard: () => env('BERA_MODEL_GROQ_HARD', 'openai/gpt-oss-120b'),
@@ -168,7 +172,7 @@ const geminiChat = async (slot, messages, opts) => {
 }
 
 const geminiVision = async (buffer, question, mime, opts = {}) => {
-    const model = MODELS.geminiHard()
+    const model = MODELS.geminiVision()
     const body = {
         contents: [{
             role: 'user',
@@ -367,12 +371,14 @@ const chat = async (messages, opts = {}) => {
     }
 }
 
-// Vision: Gemini native → Groq Qwen. Returns null-ish failure so the caller
-// (vision.js) can fall back to Casper Qwen exactly as before.
+// Vision: Gemini Flash-Lite native → Groq Qwen, each with a hard attempt
+// cap so a hanging provider cannot hold the reply hostage (Hydrogen vision
+// burned 30s on 2026-12-09 before Groq answered in 1.1s). Returns failure
+// so the caller (vision.js) can fall back to Casper Qwen exactly as before.
 const vision = async (buffer, question, mime = 'image/jpeg', opts = {}) => {
     const attempts = [
-        ['gemini', 'hard', () => geminiVision(buffer, question, mime, opts)],
-        ['groq', 'chat', () => groqVision(buffer, question, mime, opts)]
+        ['gemini', 'lite', () => geminiVision(buffer, question, mime, { ...opts, timeout: Math.min(opts.timeout || 12000, 12000) })],
+        ['groq', 'chat', () => groqVision(buffer, question, mime, { ...opts, timeout: Math.min(opts.timeout || 15000, 15000) })]
     ]
     const errors = []
     for (const [provider, slot, run] of attempts) {
