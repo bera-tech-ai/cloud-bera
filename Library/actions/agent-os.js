@@ -3,7 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
-const { spawn, execFile } = require('child_process')
+const { spawn, execFile, execFileSync } = require('child_process')
 const { promisify } = require('util')
 const { jsonrepair } = require('jsonrepair')
 const { getUserWorkspace } = require('../lib/workspace')
@@ -1271,6 +1271,71 @@ const databaseNote = record => {
 }
 const projectServerFiles = record => ['server.js', 'index.js', 'app.js', 'main.js', 'src/server.js', 'src/index.js', 'src/app.js']
     .filter(rel => { try { return fs.statSync(path.join(record.dir, rel)).isFile() } catch { return false } })
+// Every server-side JS file in the project — the data layer often lives
+// in db.js / lib/db.js, not the entrypoint (KNP 2026-12-09: pg usage in
+// db.js was invisible to the wiring heal and the persistence check,
+// which then falsely claimed the server "never uses pg"). Static
+// frontend folders are excluded: browser JS mentioning pg is not a
+// data layer.
+const projectJsFiles = record => {
+    const found = []
+    if (!record?.dir) return found
+    const walk = (dir, rel, depth) => {
+        if (depth > 3) return
+        let entries = []
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+        for (const entry of entries) {
+            if (entry.name === 'node_modules' || entry.name === '.git') continue
+            const childRel = rel ? `${rel}/${entry.name}` : entry.name
+            if (entry.isDirectory()) {
+                if (['webroot', 'public', 'dist', 'build'].includes(entry.name)) continue
+                walk(path.join(dir, entry.name), childRel, depth + 1)
+                continue
+            }
+            if (/\.(?:js|cjs|mjs)$/i.test(entry.name)) found.push(childRel)
+        }
+    }
+    walk(record.dir, '', 0)
+    return found.sort()
+}
+// Parse-check generated/healed JS exactly the way Node will load it.
+// Deterministic heals must never ship code they broke: callers compare
+// before/after and revert a heal that does not parse.
+const jsSyntaxOk = (source, rel = 'file.js') => {
+    try {
+        const esm = /\.mjs$/i.test(rel) || /^\s*(?:import|export)\s/m.test(source)
+        execFileSync(process.execPath, [...(esm ? ['--input-type=module'] : []), '--check', '-'], { input: source, stdio: ['pipe', 'pipe', 'pipe'], timeout: 10000 })
+        return true
+    } catch { return false }
+}
+// Generation artifacts: a trailing stub line assigning an undeclared
+// decoder placeholder (KNP db.js ended with
+// `const CODES_MAT0 = base64_decode_1019`) parses fine but throws
+// ReferenceError the moment the module loads, killing boot. Remove
+// such a line only when the declared name is never referenced again.
+const stripGenerationArtifacts = record => {
+    let stripped = 0
+    try {
+        if (!record?.dir) return 0
+        for (const rel of projectJsFiles(record)) {
+            const full = path.join(record.dir, rel)
+            let source = ''
+            try { source = fs.readFileSync(full, 'utf8') } catch { continue }
+            const next = source.split('\n').filter(line => {
+                const m = line.match(/^\s*(?:const|let|var)\s+([\w$]+)\s*=\s*(?:base64_decode|base64Decode|decode_base64)_?\d*\s*;?\s*$/)
+                if (!m) return true
+                const refs = source.match(new RegExp(`\\b${m[1]}\\b`, 'g')) || []
+                return refs.length > 1
+            }).join('\n')
+            // Write when the result parses, or when the original did
+            // not parse either (removing an artifact line cannot make
+            // broken code worse; the wiring heal/repair fixes the rest).
+            if (next !== source && (jsSyntaxOk(next, rel) || !jsSyntaxOk(source, rel))) { fs.writeFileSync(full, next); stripped++ }
+        }
+        if (stripped) event(record, 'generation_artifacts_stripped', { files: stripped })
+    } catch {}
+    return stripped
+}
 // Secret guard: a generated file must never carry a real connection
 // string into the repo. Replace any quoted postgres URL that embeds a
 // password with the env lookup it should have used.
@@ -1299,39 +1364,76 @@ const scrubConnectionStrings = record => {
     return scrubbed
 }
 // Deterministic wiring heal: code that uses pg but forgot the schema
-// search_path (or the env connection string) gets it injected into the
-// Pool/Client constructor instead of burning LLM repair rounds.
+// search_path (or the env connection string) gets it injected instead
+// of burning LLM repair rounds. Scans every project JS file — the
+// Pool usually lives in db.js, not the entrypoint. Every edit is
+// parse-checked before writing; a heal that would break syntax is
+// reverted and left for the repair loop with the original failure.
+const PG_USAGE = /(?:require\(\s*['"]pg['"]\s*\)|from\s+['"]pg['"]|import\s*\(\s*['"]pg['"]\s*\))/
 const ensureDatabaseWiring = record => {
     let healed = 0
     try {
         if (!record?.dir || !record.database?.provisioned) return 0
         const schema = record.database.schema
-        for (const rel of projectServerFiles(record)) {
+        if (!/^[A-Za-z_][\w$]*$/.test(schema || '')) return 0
+        for (const rel of projectJsFiles(record)) {
             const full = path.join(record.dir, rel)
-            let source = fs.readFileSync(full, 'utf8')
-            if (!/require\(\s*['"]pg['"]\s*\)/.test(source)) continue
+            let source = ''
+            try { source = fs.readFileSync(full, 'utf8') } catch { continue }
             const original = source
+            // Model typo seen live (KNP db.js): Pool destructured from
+            // require('po') in a file that clearly builds a pg Pool
+            // against DATABASE_URL/search_path. Unambiguous — fix it.
+            if (!PG_USAGE.test(source) && /\{[^}]*\b(?:Pool|Client)\b[^}]*\}\s*=\s*require\(\s*['"]po['"]\s*\)/.test(source)
+                && /new\s+(?:Pool|Client)\s*\(/.test(source) && /(?:DATABASE_URL|search_path)/.test(source)) {
+                source = source.replace(/(require\(\s*['"])po(['"]\s*\))/, '$1pg$2')
+            }
+            if (!PG_USAGE.test(source)) continue
             // The Neon pooler rejects search_path as a startup parameter
             // (options: '-c search_path=...') — that exact shape crashes
             // boot, so strip it and use SET on connect instead.
             source = source.replace(/\s*options:\s*['"]-c search_path=[^'"]*['"]\s*(?:\+\s*\([^)]*\))?\s*,?/g, '')
             source = source.replace(/\s*options:\s*['"]-c search_path=['"]\s*\+\s*\(process\.env\.DB_SCHEMA[^)]*\)\s*,?/g, '')
+            // Normalize a model-copied connect line that arrived broken
+            // (KNP db.js: extra closing paren + wrong receiver
+            // `c => C.query(...)` — SyntaxError at boot). Anchored to
+            // the exact search_path shape, so it cannot eat real code.
+            source = source.replace(
+                /(\b[\w$]+)\.on\(\s*(['"])connect\2\s*,\s*\(?\s*([\w$]+)\s*\)?\s*=>\s*[\w$]+\.query\(\s*(['"])SET search_path TO "\4\s*\+\s*([\w$]+)\s*\+\s*(['"])", public\6\s*\)\s*\)\s*\)?\s*;/g,
+                (m, poolVar, _q1, param, _q2, schemaVar) => `${poolVar}.on('connect', ${param} => ${param}.query('SET search_path TO "' + ${schemaVar} + '", public'));`
+            )
             if (!/process\.env\.DATABASE_URL/.test(source) && /new\s+(Pool|Client)\s*\(\s*\{/.test(source) && !/connectionString\s*:/.test(source)) {
                 source = source.replace(/new\s+(Pool|Client)\s*\(\s*\{/, (m, ctor) => `new ${ctor}({\n  connectionString: process.env.DATABASE_URL,`)
             }
             source = source.replace(/new\s+(Pool|Client)\s*\(\s*\)/, (m, ctor) => `new ${ctor}({ connectionString: process.env.DATABASE_URL })`)
             if (!/SET search_path/.test(source)) {
-                const poolVar = source.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+Pool\s*\(/)?.[1]
-                if (poolVar) {
-                    const declAt = source.search(new RegExp(`(?:const|let|var)\\s+${poolVar}\\s*=\\s*new\\s+Pool\\s*\\(`))
-                    const stmtEnd = source.indexOf(';', declAt)
+                const decl = source.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+(?:Pool|Client)\s*\(/)
+                if (decl) {
+                    // Insert after the constructor statement, found by
+                    // balanced-paren scan — the first ';' in the file
+                    // can sit inside the options object or a later
+                    // statement, which used to land the injection in
+                    // syntactically impossible places.
+                    let depth = 0
+                    let stmtEnd = -1
+                    for (let i = decl.index + decl[0].length - 1; i < source.length; i++) {
+                        if (source[i] === '(') depth++
+                        else if (source[i] === ')' && --depth === 0) { stmtEnd = i + 1; break }
+                    }
                     if (stmtEnd >= 0) {
-                        const inject = `\nconst DB_SCHEMA = process.env.DB_SCHEMA || '${schema}';\n${poolVar}.on('connect', c => c.query('SET search_path TO "' + DB_SCHEMA + '", public'));`
-                        source = source.slice(0, stmtEnd + 1) + inject + source.slice(stmtEnd + 1)
+                        if (source[stmtEnd] === ';') stmtEnd++
+                        const declareSchema = /(?:const|let|var)\s+DB_SCHEMA\b/.test(source)
+                            ? ''
+                            : `\nconst DB_SCHEMA = (process.env.DB_SCHEMA || '${schema}').replace(/[^A-Za-z0-9_$]/g, '');`
+                        const inject = `${declareSchema}\n${decl[1]}.on('connect', c => c.query('SET search_path TO "' + DB_SCHEMA + '", public'));`
+                        source = source.slice(0, stmtEnd) + inject + source.slice(stmtEnd)
                     }
                 }
             }
-            if (source !== original) { fs.writeFileSync(full, source); healed++ }
+            if (source !== original) {
+                if (jsSyntaxOk(source, rel)) { fs.writeFileSync(full, source); healed++ }
+                else event(record, 'database_wiring_heal_reverted', { file: rel, reason: 'heal would break syntax; left for repair' })
+            }
         }
         if (healed) event(record, 'database_wiring_healed', { files: healed })
     } catch {}
@@ -1343,10 +1445,10 @@ const ensureDatabaseWiring = record => {
 const databasePersistenceCheck = record => {
     if (!record?.database?.provisioned) return null
     const schema = record.database.schema
-    const sources = projectServerFiles(record).map(rel => {
+    const sources = projectJsFiles(record).map(rel => {
         try { return fs.readFileSync(path.join(record.dir, rel), 'utf8') } catch { return '' }
     }).join('\n')
-    const usesPg = /require\(\s*['"]pg['"]\s*\)/.test(sources)
+    const usesPg = PG_USAGE.test(sources)
     if (!usesPg) {
         return { name: 'database-persistence', success: false, output: `A Postgres database (schema ${schema}) was provisioned for this project, but the server never uses the "pg" package — data would live in a file or memory and vanish on redeploy. Rewrite the data layer to use pg: const DB_SCHEMA = process.env.DB_SCHEMA || '${schema}'; const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } }); pool.on('connect', c => c.query('SET search_path TO \"' + DB_SCHEMA + '\", public')); CREATE TABLE IF NOT EXISTS on boot, idempotent seed data, parameterized queries. Never hardcode a connection string, and never pass search_path as a Pool options startup parameter (the pooler rejects it).` }
     }
@@ -2176,6 +2278,7 @@ const validate = async (record, options = {}) => {
     // install check below actually installs them (KNP express-session).
     scrubConnectionStrings(record)
     ensureWebrootDir(record)
+    stripGenerationArtifacts(record)
     ensureDatabaseWiring(record)
     ensureProjectDependencies(record)
     ensureAuthMiddlewareAliases(record)
@@ -2585,4 +2688,4 @@ const run = async options => {
     return { success: true, record, validation, screenshot: previewScreenshot }
 }
 
-module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck, entrypointTarget, entrypointContractProblems, healListenContract, ensureEntrypointContract, briefNeedsDatabase, projectDbSchema, databaseContractText, provisionProjectDatabase, dropProjectDatabase, databaseEnvVars, databaseNote, scrubConnectionStrings, ensureDatabaseWiring, databasePersistenceCheck, ensureWebrootDir, frontendEntryCheck }
+module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck, entrypointTarget, entrypointContractProblems, healListenContract, ensureEntrypointContract, briefNeedsDatabase, projectDbSchema, databaseContractText, provisionProjectDatabase, dropProjectDatabase, databaseEnvVars, databaseNote, scrubConnectionStrings, ensureDatabaseWiring, databasePersistenceCheck, ensureWebrootDir, frontendEntryCheck, projectJsFiles, jsSyntaxOk, stripGenerationArtifacts }
