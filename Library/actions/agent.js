@@ -671,7 +671,7 @@ DOCS & TESTING:
 
 SUPERTOOLS 2 — REPLIT-LEVEL AUTONOMOUS:
 - project_lifecycle  → args: { name, type, description, projectDir, sourceDir, private, deploy, environment, approveProduction, autoDeploy, envVars }  ← workspace → build/test → GitHub → BeraHost → screenshot
-- agent_os           → args: { action("run"|"create"|"plan"|"status"|"preview_start"|"preview_stop"|"screenshot"|"checkpoint"|"publish"), projectId, name, task, projectDir, preview, screenshot, allowShell, maxRepairs, deploy, environment, approveProduction, envVars }  ← persistent project session → AI plan → safe file changes → install/build/test → automatic repair → checkpoint → preview → optional GitHub/BeraHost publish
+- agent_os           → args: { action("run"|"create"|"plan"|"status"|"preview_start"|"preview_stop"|"screenshot"|"checkpoint"|"publish"|"drop_database"), projectId, name, task, projectDir, preview, screenshot, allowShell, maxRepairs, deploy, environment, approveProduction, envVars }  ← persistent project session → AI plan → safe file changes → install/build/test → automatic repair → checkpoint → preview → optional GitHub/BeraHost publish
 - smart_extract      → args: { url, hint("product"|"job"|"article"|"price") }  ← intelligently extract structured data from any page
 - data_pipeline      → args: { sources: ["url1","url2"], hint, format("json"|"csv"|"tsv"), outputPath }  ← scrape → clean → store → export
 - scaffold_project   → args: { name, stack("express-rest"|"flask"|"next"|"react"), description, port }  ← generate full multi-file project + install + start
@@ -935,7 +935,7 @@ const executeStep = async (step, conn, chat, m, opts = {}) => {
             }
             case 'agent_os': {
                 const ownerAuthorized = trustedBotOwner()
-                if ((args.action === 'publish' || args.publish || args.deploy) && !ownerAuthorized) return ownerDenied()
+                if ((args.action === 'publish' || args.action === 'drop_database' || args.publish || args.deploy) && !ownerAuthorized) return ownerDenied()
                 const agentOs = require('./agent-os')
                 const options = { ...args, userId, ownerAuthorized }
                 if (options.action === 'run' && options.projectId) {
@@ -957,7 +957,7 @@ const executeStep = async (step, conn, chat, m, opts = {}) => {
                             ? '\n⚠️ Deployment screenshot could not be captured.'
                             : ''
                 const summary = r.success
-                    ? `✅ Agent OS ${args.action || 'run'} complete\nProject: ${record.name || args.name || 'project'}\nStage: ${record.stage || 'unknown'}\nStatus: ${record.status || 'unknown'}${record.github?.url ? `\nGitHub: ${record.github.url}` : ''}${deployedUrl ? `\nLive/preview: ${deployedUrl}` : ''}${screenshotNote}`
+                    ? `✅ Agent OS ${args.action || 'run'} complete\nProject: ${record.name || args.name || 'project'}\nStage: ${record.stage || 'unknown'}\nStatus: ${record.status || 'unknown'}${record.github?.url ? `\nGitHub: ${record.github.url}` : ''}${deployedUrl ? `\nLive/preview: ${deployedUrl}` : ''}${agentOs.databaseNote ? agentOs.databaseNote(record) : ''}${screenshotNote}`
                     : `❌ Agent OS failed: ${r.error || r.validation?.checks?.filter(c => !c.success).map(c => c.output).join('\n') || 'unknown error'}`
                 return { success: r.success, output: summary, agent: r, desc }
             }

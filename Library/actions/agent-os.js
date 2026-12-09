@@ -296,7 +296,8 @@ const parsePlannerJson = (raw, repairMalformed = false) => {
 }
 
 const makePlan = async (record, task, options = {}) => {
-    const prompt = `You are the planning layer of Bera AI. Create a safe, executable software-project plan.\nReturn JSON only with this shape: {"summary":"...","steps":[{"action":"write_file","path":"relative path","brief":"detailed description of exactly what the file must contain","command":"...","reason":"..."}]}. The action value shown is an example, not a literal for every step.\nRules: each action must be exactly one of write_file, mkdir, install, build, test, shell; never put a list, pipe, or path in action. Put every relative path only in path. All application files must be relative to the project directory below; do not create an extra project/project_root wrapper folder. Use conventional paths such as src/ only beneath that root. Create a real runnable app, not placeholder text. For write_file steps, never include file content or contentBase64; instead give a detailed, self-contained brief describing exactly what that file must contain (every section, with the real names, prices and text to use) — each file is generated separately from its brief. FILE SIZE CAP (hard rule): every single file must be generatable in ONE model response — brief each file to stay under about 6,000 characters of output. For a simple website, one complete root index.html with inline CSS and JS is best. But for any app/system with multiple portals, roles, dashboards or views (e.g. admin + staff + student portals), NEVER put everything in one mega HTML file: split the frontend into separate files under public/ — public/index.html (landing + login), public/admin.html, public/staff.html, public/student.html (one file per portal/role named in the task), plus shared public/styles.css and public/app.js that every page links. Each portal file contains ONLY that portal's screens and calls the same backend API; shared CSS/JS lives in the shared files, never duplicated inline. The same cap applies to server.js: keep it compact (terse helpers, seed data as compact arrays) so it fits one response. Write real content for every section the task asks for (real names, real prices, real text) — never placeholder, lorem ipsum, or "add your own content" text, and never copy the task/request text into the page. A website must include a root index.html or a package.json with a working start/build script and its application entrypoint. Every website brief must also carry a design direction: the colour palette and theme treatment from the task (commit to it — e.g. neon means a dark site with glowing accents), Google Fonts pairing, which sections get photos (the file generator has a verified photo library — say 'use library photos for the hero and gallery'), and a mobile-first responsive layout that stacks on phones. Stack contract for ANY server app or system: the plan MUST include a package.json at the project ROOT whose start script runs a server entrypoint file that is ALSO at the project ROOT (server.js) — never put the only entrypoint inside src/. SINGLE-FILE BACKEND RULE: put ALL backend code in that one root server.js — every route, middleware, helper and the data access live in that file; store data in a JSON file under data/ (or in memory). Never split the backend into src/, routes/, models/, controllers/ or middleware/ files, and never require a relative path that is not a file the plan itself creates at exactly that path — multi-file backends generated file-by-file disagree about paths and crash on boot (Cannot find module). Static frontend files (public/*.html/css/js) may be separate. Use ONLY plain Node.js (built-in http or Express) with static HTML/CSS/JS; never use Vue, React, Angular, Svelte, TypeScript, .vue/.jsx/.tsx files, SQL schema files, bundlers, or any build/compilation step — the app is deployed exactly as written. Never invent deployment tools or commands (no surf, vercel, netlify, or firebase CLIs). Dependency versions: only use real, well-known versions (express ^4.19.2, dotenv ^16.4.5, cors ^2.8.5); never invent a version number — if unsure, use "*" as the version. Only list dependencies the code actually imports, and only packages that really exist on npm (express, dotenv, cors, morgan, bcrypt, jsonwebtoken and similar well-known ones); never invent package names. In briefs for Express servers, specify the built-in express.json() middleware for request bodies — never a body-parser package. All .js files use CommonJS (require/module.exports) — never ESM import/export syntax. Do not plan test files or a test script unless the task explicitly asks for tests. Do not use secrets or delete files; prefer write_file for source changes; use shell only for one standalone npm/pnpm/yarn install/add or build/test command, never chain commands or use node, python, or git. Do not create Git repositories, run git init/add/commit/push, configure remotes, or deploy; Bera handles its local checkpoint after validation and requires separate approval for GitHub/deployment.\nProject directory: ${record.dir}\nExisting inspection: ${JSON.stringify(inspect(record.dir))}\nTask: ${String(task || record.task).slice(0, 12000)}`
+    await provisionProjectDatabase(record, { ...options, task: task || record.task })
+    const prompt = `You are the planning layer of Bera AI. Create a safe, executable software-project plan.\nReturn JSON only with this shape: {"summary":"...","steps":[{"action":"write_file","path":"relative path","brief":"detailed description of exactly what the file must contain","command":"...","reason":"..."}]}. The action value shown is an example, not a literal for every step.\nRules: each action must be exactly one of write_file, mkdir, install, build, test, shell; never put a list, pipe, or path in action. Put every relative path only in path. All application files must be relative to the project directory below; do not create an extra project/project_root wrapper folder. Use conventional paths such as src/ only beneath that root. Create a real runnable app, not placeholder text. For write_file steps, never include file content or contentBase64; instead give a detailed, self-contained brief describing exactly what that file must contain (every section, with the real names, prices and text to use) — each file is generated separately from its brief. FILE SIZE CAP (hard rule): every single file must be generatable in ONE model response — brief each file to stay under about 6,000 characters of output. For a simple website, one complete root index.html with inline CSS and JS is best. But for any app/system with multiple portals, roles, dashboards or views (e.g. admin + staff + student portals), NEVER put everything in one mega HTML file: split the frontend into separate files under public/ — public/index.html (landing + login), public/admin.html, public/staff.html, public/student.html (one file per portal/role named in the task), plus shared public/styles.css and public/app.js that every page links. Each portal file contains ONLY that portal's screens and calls the same backend API; shared CSS/JS lives in the shared files, never duplicated inline. The same cap applies to server.js: keep it compact (terse helpers, seed data as compact arrays) so it fits one response. Write real content for every section the task asks for (real names, real prices, real text) — never placeholder, lorem ipsum, or "add your own content" text, and never copy the task/request text into the page. A website must include a root index.html or a package.json with a working start/build script and its application entrypoint. Every website brief must also carry a design direction: the colour palette and theme treatment from the task (commit to it — e.g. neon means a dark site with glowing accents), Google Fonts pairing, which sections get photos (the file generator has a verified photo library — say 'use library photos for the hero and gallery'), and a mobile-first responsive layout that stacks on phones. Stack contract for ANY server app or system: the plan MUST include a package.json at the project ROOT whose start script runs a server entrypoint file that is ALSO at the project ROOT (server.js) — never put the only entrypoint inside src/. SINGLE-FILE BACKEND RULE: put ALL backend code in that one root server.js — every route, middleware, helper and the data access live in that file; ${dataStoreInstruction(record)}. Never split the backend into src/, routes/, models/, controllers/ or middleware/ files, and never require a relative path that is not a file the plan itself creates at exactly that path — multi-file backends generated file-by-file disagree about paths and crash on boot (Cannot find module). Static frontend files (public/*.html/css/js) may be separate. Use ONLY plain Node.js (built-in http or Express) with static HTML/CSS/JS; never use Vue, React, Angular, Svelte, TypeScript, .vue/.jsx/.tsx files, SQL schema files, bundlers, or any build/compilation step — the app is deployed exactly as written. Never invent deployment tools or commands (no surf, vercel, netlify, or firebase CLIs). Dependency versions: only use real, well-known versions (express ^4.19.2, dotenv ^16.4.5, cors ^2.8.5); never invent a version number — if unsure, use "*" as the version. Only list dependencies the code actually imports, and only packages that really exist on npm (express, dotenv, cors, morgan, bcrypt, jsonwebtoken and similar well-known ones); never invent package names. In briefs for Express servers, specify the built-in express.json() middleware for request bodies — never a body-parser package. All .js files use CommonJS (require/module.exports) — never ESM import/export syntax. Do not plan test files or a test script unless the task explicitly asks for tests. Do not use secrets or delete files; prefer write_file for source changes; use shell only for one standalone npm/pnpm/yarn install/add or build/test command, never chain commands or use node, python, or git. Do not create Git repositories, run git init/add/commit/push, configure remotes, or deploy; Bera handles its local checkpoint after validation and requires separate approval for GitHub/deployment.${record.database?.provisioned ? ` ${databaseContractText(record)} In the server.js brief, specify the pg Pool setup, every table with its columns, and the seed data exactly.` : ''}\nProject directory: ${record.dir}\nExisting inspection: ${JSON.stringify(inspect(record.dir))}\nTask: ${String(task || record.task).slice(0, 12000)}`
     await notifyProgress(options, { phase: 'planning' })
     const result = await brain.chat([{ role: 'system', content: prompt }, { role: 'user', content: String(task || record.task) }], {
         timeout: 45000,
@@ -381,7 +382,7 @@ const makePlan = async (record, task, options = {}) => {
         const steps = wantsServer
             ? [
                 { action: 'write_file', path: 'package.json', brief: 'Root package.json for the app described in the project task: name, main server.js, start script "node server.js", and only the well-known dependencies the server code imports (express if needed).' },
-                { action: 'write_file', path: 'server.js', brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it), every route the task needs, data stored in a JSON file under data/ or in memory, serves the static frontend from public/, listens on process.env.PORT.' },
+                { action: 'write_file', path: 'server.js', brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it), every route the task needs, ' + dataStoreInstruction(record) + ', serves the static frontend from public/, listens on process.env.PORT.' },
                 { action: 'write_file', path: 'public/index.html', brief: 'The frontend landing/login page for the app described in the project task: one compact HTML file (under 6000 characters) linking shared styles.css/app.js if the plan creates them, implementing the public sections and login the task asks for, with the real names, prices and text from the task. If the task names multiple portals/roles, this file is ONLY the landing + login — each portal gets its own file (admin.html, staff.html, student.html).' }
             ]
             : [
@@ -425,7 +426,7 @@ const makePlan = async (record, task, options = {}) => {
             plan.steps.push({
                 action: 'write_file',
                 path: 'server.js',
-                brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it, with express.json() for bodies), every API route the frontend calls, data stored in a JSON file under data/ or in memory, serves the static frontend from public/, listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must exist and run standalone with `node server.js`.'
+                brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it, with express.json() for bodies), every API route the frontend calls, ' + dataStoreInstruction(record) + ', serves the static frontend from public/, listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must exist and run standalone with `node server.js`.'
             })
             if (!hasPackage) {
                 plan.steps.unshift({
@@ -750,6 +751,7 @@ const generateFileContent = async (record, step, options = {}) => {
         isHtml ? null : 'Use plain CommonJS (require/module.exports) — never ESM import/export syntax.',
         isHtml ? null : 'Every variable name must be a valid JavaScript identifier (letters, digits, _ or $ only — never hyphens: write bodyParser, never body-parser).',
         isHtml ? null : 'For Express request bodies use the built-in express.json() and express.urlencoded() — never require a body-parser package.',
+        /(^|\/)server\.js$/i.test(String(step.path || '')) && record.database?.provisioned ? databaseContractText(record) : null,
         /(^|\/)server\.js$/i.test(String(step.path || '')) ? 'ENTRYPOINT CONTRACT (validated by actually booting the file): this file must create the app/server AND call listen on process.env.PORT || 3000 bound to 0.0.0.0 with a console.log startup line, unconditionally at top level — never a stub, never listen only inside a condition or an exported function. Running `node server.js` must keep the process alive answering HTTP.' : null,
         'Return ONLY the complete file content: no explanations, no Markdown fences.',
         'SIZE CAP: keep the whole file under about 6000 characters so it fits one response — compact code/markup, no comments, short helper names, seed/sample data as compact arrays. If the brief names shared styles.css/app.js, link them instead of inlining large CSS/JS. Cover the brief essentials completely rather than starting everything and running out of room.',
@@ -1145,6 +1147,221 @@ const ensureAuthMiddlewareAliases = record => {
     } catch { return [] }
 }
 
+// ── Auto-database provisioning (Neon schema-per-project) ───────────────────
+// Approved by Bera 2026-12-09 after seeing NexusCloud-style database
+// hosting: builds that need persistent data get an isolated Postgres
+// schema in the bot's existing Neon database (like knp_portal /
+// cinemax_api), provisioned BEFORE generation so the model writes real
+// pg code against it, and DATABASE_URL + DB_SCHEMA are injected into
+// the BeraHost deployment env at publish time. The connection string
+// itself never enters the project repo, the plan, the logs, or a
+// WhatsApp message. If Neon is unreachable the build degrades honestly
+// to a file store and says so — no fake persistence claims.
+const briefNeedsDatabase = task => {
+    const text = String(task || '')
+    if (!text.trim()) return false
+    const strong = /\b(portals?|dashboards?|management system|crud|database|log[ -]?in|sign[ -]?in|sign[ -]?up|user accounts?|admin panel|back ?office)\b/i
+    const dataVerbs = /\b(store|save|persist|record|track|manage|register|book|approve|publish)\b[^.]{0,60}\b(data|records?|students?|staff|members?|fees?|payments?|bookings?|inventory|contributions?|attendance|results?|marks?|applications?|hostels?|orders?|products?|customers?|employees?|patients?|loans?)\b/i
+    const survives = /\b(survive|persist|keep|retain)\b[^.]{0,40}\b(refresh|restart|redeploy)/i
+    if (strong.test(text) || dataVerbs.test(text) || survives.test(text)) return true
+    // A plain brochure/landing/portfolio site with none of the signals
+    // above stays static — no schema is provisioned for it.
+    return false
+}
+// Schema name is derived from the project slug plus a short hash of the
+// project id, so two users building "school-portal" never share tables.
+// Sanitized to a plain Postgres identifier (lowercase, underscores).
+const projectDbSchema = record => {
+    if (record?.database?.schema) return record.database.schema
+    const slug = safe(record?.name || 'project').replace(/-/g, '_').slice(0, 40) || 'project'
+    const hash = crypto.createHash('sha256').update(String(record?.id || `${record?.userId || ''}:${record?.name || ''}`)).digest('hex').slice(0, 6)
+    return `proj_${slug}_${hash}`.slice(0, 63)
+}
+const databaseContractText = record => {
+    const schema = projectDbSchema(record)
+    return `DATABASE CONTRACT (a real Postgres database is already provisioned for this project): use the "pg" package (declare it in package.json dependencies). Connect EXACTLY like this: const DB_SCHEMA = process.env.DB_SCHEMA || '${schema}'; const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } }); pool.on('connect', c => c.query('SET search_path TO "' + DB_SCHEMA + '", public')); — do NOT pass search_path as a Pool "options" startup parameter, the database pooler rejects it and the server crashes on boot. NEVER hardcode a connection string or password — DATABASE_URL and DB_SCHEMA come from the environment at runtime. On boot, create every table with CREATE TABLE IF NOT EXISTS and seed demo data idempotently (INSERT ... ON CONFLICT DO NOTHING or check-then-insert), so restarts and redeploys keep existing data. All reads/writes go through Postgres — do NOT store app data in a JSON file or in memory. Keep queries compact and parameterized ($1, $2...).`
+}
+const fileStoreText = 'store data in a JSON file under data/ (or in memory)'
+const dataStoreInstruction = record => record?.database?.provisioned
+    ? 'store ALL app data in the provisioned Postgres database (see DATABASE CONTRACT below) — never in a JSON file or in memory'
+    : fileStoreText
+const provisionProjectDatabase = async (record, options = {}) => {
+    try {
+        if (!record) return null
+        if (record.database?.provisioned) return record.database
+        const task = options.task || record.task || ''
+        if (!briefNeedsDatabase(task)) return null
+        const schema = projectDbSchema(record)
+        if (process.env.BERA_AGENT_DB === '0' && !options.databaseUrl && !options.pgPoolFactory) {
+            record.database = { needed: true, provisioned: false, schema, fallback: 'file', reason: 'database provisioning disabled (BERA_AGENT_DB=0)' }
+            update(record, {})
+            return record.database
+        }
+        const connectionString = options.databaseUrl || process.env.DATABASE_URL
+        if (!connectionString && !options.pgPoolFactory) {
+            record.database = { needed: true, provisioned: false, schema, fallback: 'file', reason: 'DATABASE_URL is not configured on the bot' }
+            update(record, {})
+            return record.database
+        }
+        let pool = null
+        try {
+            if (options.pgPoolFactory) pool = options.pgPoolFactory(connectionString)
+            else {
+                const { Pool } = require('pg')
+                pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 8000, query_timeout: 10000 })
+            }
+            // Schema name is sanitized above; quote it as an identifier.
+            await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schema}"`)
+            record.database = { needed: true, provisioned: true, schema, provisionedAt: now() }
+            event(record, 'database_provisioned', { schema })
+        } catch (error) {
+            // Honest degradation: build proceeds on a file store and the
+            // final message says so. Error text is scrubbed of anything
+            // that looks like a connection string before it is stored.
+            const reason = String(error?.message || error).replace(/postgres(?:ql)?:\/\/\S+/gi, '[connection string hidden]').slice(0, 200)
+            record.database = { needed: true, provisioned: false, schema, fallback: 'file', reason }
+            event(record, 'database_provision_failed', { schema, reason })
+        } finally {
+            try { await pool?.end() } catch {}
+        }
+        update(record, {})
+        return record.database
+    } catch { return null }
+}
+// Dropping a project's schema destroys its data, so it only ever runs
+// on an explicit owner request (agent_os action "drop_database" with
+// ownerAuthorized) — never automatically on rebuild, revise or delete.
+const dropProjectDatabase = async (record, options = {}) => {
+    if (options.ownerAuthorized !== true) return { success: false, error: 'Dropping a project database requires an explicit owner-approved action.' }
+    const schema = record?.database?.schema
+    if (!schema) return { success: false, error: 'This project has no provisioned database schema recorded.' }
+    const connectionString = options.databaseUrl || process.env.DATABASE_URL
+    if (!connectionString && !options.pgPoolFactory) return { success: false, error: 'DATABASE_URL is not configured on the bot.' }
+    let pool = null
+    try {
+        if (options.pgPoolFactory) pool = options.pgPoolFactory(connectionString)
+        else {
+            const { Pool } = require('pg')
+            pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 8000, query_timeout: 15000 })
+        }
+        await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
+        record.database = { needed: true, provisioned: false, schema, droppedAt: now() }
+        event(record, 'database_dropped', { schema })
+        update(record, {})
+        return { success: true, schema }
+    } catch (error) {
+        return { success: false, error: String(error?.message || error).replace(/postgres(?:ql)?:\/\/\S+/gi, '[connection string hidden]').slice(0, 200) }
+    } finally {
+        try { await pool?.end() } catch {}
+    }
+}
+// Env injected into local boot validation and the BeraHost deployment.
+// Values travel by process/deployment env only — never into files.
+const databaseEnvVars = record => {
+    if (!record?.database?.provisioned) return {}
+    const url = process.env.DATABASE_URL
+    if (!url) return {}
+    return { DATABASE_URL: url, DB_SCHEMA: record.database.schema }
+}
+const databaseNote = record => {
+    const db = record?.database
+    if (!db?.needed) return ''
+    if (db.provisioned) return `\n🗄️ Database: Postgres schema ${db.schema} provisioned — data persists across restarts and redeploys.`
+    return `\n⚠️ Database: provisioning failed (${db.reason || 'unreachable'}), so this build uses a local file store — data may not survive redeploys.`
+}
+const projectServerFiles = record => ['server.js', 'index.js', 'app.js', 'main.js', 'src/server.js', 'src/index.js', 'src/app.js']
+    .filter(rel => { try { return fs.statSync(path.join(record.dir, rel)).isFile() } catch { return false } })
+// Secret guard: a generated file must never carry a real connection
+// string into the repo. Replace any quoted postgres URL that embeds a
+// password with the env lookup it should have used.
+const scrubConnectionStrings = record => {
+    let scrubbed = 0
+    try {
+        if (!record?.dir) return 0
+        const walk = (dir, depth) => {
+            if (depth > 3) return
+            let entries = []
+            try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+            for (const entry of entries) {
+                if (entry.name === 'node_modules' || entry.name === '.git') continue
+                const full = path.join(dir, entry.name)
+                if (entry.isDirectory()) { walk(full, depth + 1); continue }
+                if (!/\.(?:js|json|html?|env|txt|md)$/i.test(entry.name) && !entry.name.startsWith('.env')) continue
+                let source = ''
+                try { source = fs.readFileSync(full, 'utf8') } catch { continue }
+                const next = source.replace(/(['"`])postgres(?:ql)?:\/\/[^'"`\s]+:[^'"`\s@]+@[^'"`\s]+\1/g, () => { scrubbed++; return 'process.env.DATABASE_URL' })
+                if (next !== source) fs.writeFileSync(full, next)
+            }
+        }
+        walk(record.dir, 0)
+        if (scrubbed) event(record, 'connection_strings_scrubbed', { count: scrubbed })
+    } catch {}
+    return scrubbed
+}
+// Deterministic wiring heal: code that uses pg but forgot the schema
+// search_path (or the env connection string) gets it injected into the
+// Pool/Client constructor instead of burning LLM repair rounds.
+const ensureDatabaseWiring = record => {
+    let healed = 0
+    try {
+        if (!record?.dir || !record.database?.provisioned) return 0
+        const schema = record.database.schema
+        for (const rel of projectServerFiles(record)) {
+            const full = path.join(record.dir, rel)
+            let source = fs.readFileSync(full, 'utf8')
+            if (!/require\(\s*['"]pg['"]\s*\)/.test(source)) continue
+            const original = source
+            // The Neon pooler rejects search_path as a startup parameter
+            // (options: '-c search_path=...') — that exact shape crashes
+            // boot, so strip it and use SET on connect instead.
+            source = source.replace(/\s*options:\s*['"]-c search_path=[^'"]*['"]\s*(?:\+\s*\([^)]*\))?\s*,?/g, '')
+            source = source.replace(/\s*options:\s*['"]-c search_path=['"]\s*\+\s*\(process\.env\.DB_SCHEMA[^)]*\)\s*,?/g, '')
+            if (!/process\.env\.DATABASE_URL/.test(source) && /new\s+(Pool|Client)\s*\(\s*\{/.test(source) && !/connectionString\s*:/.test(source)) {
+                source = source.replace(/new\s+(Pool|Client)\s*\(\s*\{/, (m, ctor) => `new ${ctor}({\n  connectionString: process.env.DATABASE_URL,`)
+            }
+            source = source.replace(/new\s+(Pool|Client)\s*\(\s*\)/, (m, ctor) => `new ${ctor}({ connectionString: process.env.DATABASE_URL })`)
+            if (!/SET search_path/.test(source)) {
+                const poolVar = source.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+Pool\s*\(/)?.[1]
+                if (poolVar) {
+                    const declAt = source.search(new RegExp(`(?:const|let|var)\\s+${poolVar}\\s*=\\s*new\\s+Pool\\s*\\(`))
+                    const stmtEnd = source.indexOf(';', declAt)
+                    if (stmtEnd >= 0) {
+                        const inject = `\nconst DB_SCHEMA = process.env.DB_SCHEMA || '${schema}';\n${poolVar}.on('connect', c => c.query('SET search_path TO "' + DB_SCHEMA + '", public'));`
+                        source = source.slice(0, stmtEnd + 1) + inject + source.slice(stmtEnd + 1)
+                    }
+                }
+            }
+            if (source !== original) { fs.writeFileSync(full, source); healed++ }
+        }
+        if (healed) event(record, 'database_wiring_healed', { files: healed })
+    } catch {}
+    return healed
+}
+// Validation check: a provisioned project must actually persist in
+// Postgres. File/in-memory-only code fails with a targeted instruction
+// for the repair loop instead of silently shipping fake persistence.
+const databasePersistenceCheck = record => {
+    if (!record?.database?.provisioned) return null
+    const schema = record.database.schema
+    const sources = projectServerFiles(record).map(rel => {
+        try { return fs.readFileSync(path.join(record.dir, rel), 'utf8') } catch { return '' }
+    }).join('\n')
+    const usesPg = /require\(\s*['"]pg['"]\s*\)/.test(sources)
+    if (!usesPg) {
+        return { name: 'database-persistence', success: false, output: `A Postgres database (schema ${schema}) was provisioned for this project, but the server never uses the "pg" package — data would live in a file or memory and vanish on redeploy. Rewrite the data layer to use pg: const DB_SCHEMA = process.env.DB_SCHEMA || '${schema}'; const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } }); pool.on('connect', c => c.query('SET search_path TO \"' + DB_SCHEMA + '\", public')); CREATE TABLE IF NOT EXISTS on boot, idempotent seed data, parameterized queries. Never hardcode a connection string, and never pass search_path as a Pool options startup parameter (the pooler rejects it).` }
+    }
+    if (/options:\s*['"]-c search_path=/.test(sources)) {
+        return { name: 'database-persistence', success: false, output: `The server passes search_path as a Pool "options" startup parameter, which the database pooler rejects — boot will crash. Remove the options parameter and set the schema on connect instead: pool.on('connect', c => c.query('SET search_path TO "' + (process.env.DB_SCHEMA || '${schema}') + '", public'));` }
+    }
+    if (!/SET search_path|DB_SCHEMA/.test(sources)) {
+        return { name: 'database-persistence', success: false, output: `The server uses pg but never sets the project schema search_path, so its tables would land in the shared public schema. Add: pool.on('connect', c => c.query('SET search_path TO "' + (process.env.DB_SCHEMA || '${schema}') + '", public'));` }
+    }
+    if (/postgres(?:ql)?:\/\/[^'"`\s]+:[^'"`\s@]+@/.test(sources)) {
+        return { name: 'database-persistence', success: false, output: 'The server contains a hardcoded Postgres connection string with a password. Remove it and read process.env.DATABASE_URL instead — secrets must never be committed to the project repo.' }
+    }
+    return { name: 'database-persistence', success: true, output: `Server persists data in Postgres schema ${schema} via pg and env-injected DATABASE_URL.` }
+}
+
 // Generated package.json files often arrive with no start script, or a
 // main that points at a file the plan never wrote — the app then cannot be
 // run or deployed even though its code is fine. Guarantee a start script
@@ -1457,7 +1674,7 @@ const deterministicRepairSteps = (record, failure) => {
 const repair = async (record, failure, options) => {
     if ((record.repairs || []).length >= (options.maxRepairs ?? 2)) return { success: false, error: `Repair limit reached. Still broken: ${String(failure || '').split('\n').filter(Boolean).slice(0, 3).join('; ').slice(0, 400)}` }
     const context = `Project task: ${record.task}\nFailure output:\n${String(failure).slice(-10000)}\nProject inspection:\n${JSON.stringify(inspect(record.dir))}`
-    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When the failure is "Cannot find module" for a package, or npm says a package is not in the registry, that package name is invented or wrong: the repair MUST remove or replace that require with a real, well-known package (or plain Node built-ins) and update package.json to match — never re-add a package npm rejected. When the failure names file-completeness or a missing closing </html> tag, the page was too large for one generation: the repair MUST split it into smaller files (landing index.html + one file per portal/view such as admin.html, staff.html, student.html, plus shared styles.css/app.js), each under 6000 characters and ending with </html> — never rewrite the same mega-file. When the failure says the server exited during boot (code 0) without listening, or names a broken entrypoint contract, the entrypoint file is a stub or never calls listen: the repair MUST write the complete server entrypoint (e.g. server.js) with an unconditional top-level listen on process.env.PORT || 3000 bound to 0.0.0.0 and a console.log startup line — never a stub, never listen only inside a condition. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
+    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When the failure is "Cannot find module" for a package, or npm says a package is not in the registry, that package name is invented or wrong: the repair MUST remove or replace that require with a real, well-known package (or plain Node built-ins) and update package.json to match — never re-add a package npm rejected. When the failure names file-completeness or a missing closing </html> tag, the page was too large for one generation: the repair MUST split it into smaller files (landing index.html + one file per portal/view such as admin.html, staff.html, student.html, plus shared styles.css/app.js), each under 6000 characters and ending with </html> — never rewrite the same mega-file. When the failure says the server exited during boot (code 0) without listening, or names a broken entrypoint contract, the entrypoint file is a stub or never calls listen: the repair MUST write the complete server entrypoint (e.g. server.js) with an unconditional top-level listen on process.env.PORT || 3000 bound to 0.0.0.0 and a console.log startup line — never a stub, never listen only inside a condition. When the failure names database-persistence, the project has a provisioned Postgres schema and the repair MUST move all data access to the pg package: const DB_SCHEMA = process.env.DB_SCHEMA || \'proj_schema\'; const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } }); pool.on(\'connect\', c => c.query(\'SET search_path TO "\' + DB_SCHEMA + \'", public\')); using the exact schema named in the failure, never search_path as a Pool options startup parameter (the pooler rejects it), CREATE TABLE IF NOT EXISTS on boot, idempotent seeds, parameterized queries — never a hardcoded connection string, never a JSON file store. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
     const result = await brain.chat([{ role: 'system', content: repairPrompt }, { role: 'user', content: context }], {
         timeout: 45000,
         maxChars: 20000,
@@ -1848,7 +2065,7 @@ const bootCheck = async (record, rootScript, options = {}) => {
     try {
         child = spawn('node', [rootScript], {
             cwd: record.dir,
-            env: { PATH: pathWithPackageManagers(), HOME: process.env.HOME || '/home/hatch', PORT: String(port), NODE_ENV: 'test' },
+            env: { PATH: pathWithPackageManagers(), HOME: process.env.HOME || '/home/hatch', PORT: String(port), NODE_ENV: 'test', ...databaseEnvVars(record) },
             stdio: ['ignore', 'pipe', 'pipe'],
         })
         child.stdout.on('data', d => { output = (output + d).slice(-4000) })
@@ -1904,7 +2121,7 @@ const ensureEntrypointFile = async (record, options = {}) => {
         const generated = await generateFileContent(record, {
             action: 'write_file',
             path: target,
-            brief: `The complete single-file backend for the app described in the project task, COMPACT (under 6500 characters total — terse code, no comments, short helper names): plain CommonJS Node with Express and express.json(), every API route the frontend in public/ calls, data stored in a JSON file under data/, serves the static frontend from public/, listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must run standalone with \`node ${target}\`.`
+            brief: `The complete single-file backend for the app described in the project task, COMPACT (under 6500 characters total — terse code, no comments, short helper names): plain CommonJS Node with Express and express.json(), every API route the frontend in public/ calls, ${dataStoreInstruction(record)}, serves the static frontend from public/, listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must run standalone with \`node ${target}\`.`
         }, options)
         if (!generated.success) { event(record, 'entrypoint_generation_failed', { path: target, error: String(generated.error || '').slice(0, 300) }); return null }
         fs.mkdirSync(path.dirname(full), { recursive: true })
@@ -1917,6 +2134,8 @@ const ensureEntrypointFile = async (record, options = {}) => {
 const validate = async (record, options = {}) => {
     // Declare packages the code requires but package.json forgot, so the
     // install check below actually installs them (KNP express-session).
+    scrubConnectionStrings(record)
+    ensureDatabaseWiring(record)
     ensureProjectDependencies(record)
     ensureAuthMiddlewareAliases(record)
     ensureCompleteHtmlFiles(record)
@@ -1936,6 +2155,8 @@ const validate = async (record, options = {}) => {
     if (responsive) checks.push(responsive)
     const completeness = fileCompletenessCheck(record)
     if (completeness) checks.push(completeness)
+    const persistence = databasePersistenceCheck(record)
+    if (persistence) checks.push(persistence)
     record.checks = checks
     const success = checks.length > 0 && checks.every(c => c.success)
     update(record, { stage: success ? 'validated' : 'validation_failed', status: success ? 'validated' : 'validation_failed' })
@@ -2115,6 +2336,7 @@ const reviseProject = async (record, options = {}) => {
     const prompt = [
         `A user wants to change their existing project "${record.name}".`,
         `Requested change: ${instruction.slice(0, 700)}`,
+        ...(record.database?.provisioned ? [databaseContractText(record) + ' Keep using this exact schema so existing data survives the revision.'] : []),
         'Below are the current project files (whole files, or the exact regions the change likely touches).',
         ...contexts.map(c => `\n=== FILE: ${c.file} ===\n${c.text}`),
         '\nReturn ONLY a JSON object, no explanations: {"summary": "short description of the change", "edits": [{"file": "index.html", "find": "exact text copied from the file above", "replace": "the new text"}]}',
@@ -2184,7 +2406,7 @@ const reviseProject = async (record, options = {}) => {
 
 const run = async options => {
     const requestedAction = options.action || 'run'
-    if ((requestedAction === 'publish' || (requestedAction === 'run' && (options.publish || options.deploy))) && options.ownerAuthorized !== true) {
+    if ((requestedAction === 'publish' || requestedAction === 'drop_database' || (requestedAction === 'run' && (options.publish || options.deploy))) && options.ownerAuthorized !== true) {
         return { success: false, error: 'Publishing and deployment require a trusted owner-approved action.' }
     }
     let record = options.projectId ? get(options.projectId) : null
@@ -2201,6 +2423,7 @@ const run = async options => {
     if (action === 'preview_stop') return previewStop(record)
     if (action === 'screenshot') return screenshot(record)
     if (action === 'checkpoint') return checkpoint(record, options.message)
+    if (action === 'drop_database') { const dropped = await dropProjectDatabase(record, options); return { ...dropped, record } }
     if (action === 'publish') {
         const lifecycle = require('./project-lifecycle')
         const published = await lifecycle.lifecycle({
@@ -2216,7 +2439,7 @@ const run = async options => {
             environment: options.environment,
             approveProduction: options.approveProduction,
             autoDeploy: options.autoDeploy,
-            envVars: options.envVars,
+            envVars: { ...(options.envVars || {}), ...databaseEnvVars(record) },
             repoName: options.repoName,
             branch: options.branch
         })
@@ -2262,7 +2485,7 @@ const run = async options => {
     // needs several heal-and-recheck cycles.
     for (let heal = 0; !validation.success && heal < 4; heal++) {
         const failureText = validation.checks.filter(c => !c.success).map(c => c.output).join('\n')
-        const healed = fixUnresolvableDependencies(record, failureText) || fixMissingModuleDependencies(record, failureText) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || ensureCompleteHtmlFiles(record) || ensureEntrypointContract(record) || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
+        const healed = fixUnresolvableDependencies(record, failureText) || fixMissingModuleDependencies(record, failureText) || scrubConnectionStrings(record) || ensureDatabaseWiring(record) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || ensureCompleteHtmlFiles(record) || ensureEntrypointContract(record) || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
         if (!healed) break
         validation = await validate(record, options)
     }
@@ -2274,7 +2497,7 @@ const run = async options => {
         // deterministic fix first, not another identical LLM repair round
         // (ChamaSave: responsive-design failed twice the same way).
         if (failedNow.some(c => seenFailedChecks.has(c.name))) {
-            const healed = ensureResponsiveDesign(record) || ensureEntrypointContract(record) || fixMissingModuleDependencies(record, failedNow.map(c => c.output).join('\n')) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || await ensureEntrypointFile(record, options) || reconcileEntrypoint(record)
+            const healed = ensureResponsiveDesign(record) || ensureEntrypointContract(record) || fixMissingModuleDependencies(record, failedNow.map(c => c.output).join('\n')) || scrubConnectionStrings(record) || ensureDatabaseWiring(record) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || await ensureEntrypointFile(record, options) || reconcileEntrypoint(record)
             if (healed) {
                 validation = await validate(record, options)
                 if (validation.success) break
@@ -2319,4 +2542,4 @@ const run = async options => {
     return { success: true, record, validation, screenshot: previewScreenshot }
 }
 
-module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck, entrypointTarget, entrypointContractProblems, healListenContract, ensureEntrypointContract }
+module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck, entrypointTarget, entrypointContractProblems, healListenContract, ensureEntrypointContract, briefNeedsDatabase, projectDbSchema, databaseContractText, provisionProjectDatabase, dropProjectDatabase, databaseEnvVars, databaseNote, scrubConnectionStrings, ensureDatabaseWiring, databasePersistenceCheck }
