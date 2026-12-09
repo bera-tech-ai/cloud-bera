@@ -5,10 +5,19 @@
 // (research_notes/free-ai-models-in-training-20261209-0638). Bots stay
 // stopped; this only changes which provider answers when they run again.
 //
-// Routing:
-//   chat   (everyday)      Gemini Flash-Lite → Groq Qwen → Groq GPT-OSS → Casper
-//   hard   (reasoning)     Gemini Hydrogen → OpenRouter Nemotron → Groq 120B → Casper
-//   coding (agent/build)   OpenRouter Flint → Nemotron → Gemini Hydrogen → Groq → Casper
+// Routing (order + caps set from live latency measurements 2026-12-09:
+// Flash-Lite ~5.5s, Groq GPT-OSS-20B ~2.4s, Qwen-27B ~6.8s, Hydrogen
+// ~7.4s but 503s under load, GPT-OSS-120B ~3.1s, Nemotron :free ~30s,
+// Flint :free ~35s/empty, Casper ~6.4s — slow free models go last and
+// every attempt is time-capped so failover is fast):
+//   chat   (everyday)      Gemini Flash-Lite → Groq GPT-OSS-20B → Groq Qwen → Casper
+//   hard   (reasoning)     Gemini Hydrogen → Groq 120B → OpenRouter Nemotron → Casper
+//   coding (agent/build)   OpenRouter Flint → Gemini Hydrogen → Groq 120B → Nemotron → Casper
+//
+// opts.timeout is a TOTAL budget for the turn, not per provider: each
+// attempt gets min(per-provider cap, time left), and ~8s is reserved
+// for the Casper fallback so a slow free provider can never eat the
+// whole minute the way the first live test did.
 //   vision                 Gemini Hydrogen → Groq Qwen (caller then falls back to Casper Qwen)
 //   voice notes            Groq Whisper (caller falls back to Casper Whisper)
 //
@@ -170,7 +179,7 @@ const geminiVision = async (buffer, question, mime, opts = {}) => {
         }],
         generationConfig: { maxOutputTokens: 2048 }
     }
-    const t = _timeoutSignal(opts.timeout || 45000)
+    const t = _timeoutSignal(Math.min(opts.timeout || 45000, 30000))
     try {
         const res = await _fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -232,7 +241,7 @@ const openAiChat = async (provider, slot, messages, opts) => {
 
 const groqVision = async (buffer, question, mime, opts = {}) => {
     const model = MODELS.groqChat()
-    const t = _timeoutSignal(opts.timeout || 45000)
+    const t = _timeoutSignal(Math.min(opts.timeout || 45000, 25000))
     try {
         const res = await _fetch('https://api.groq.com/openai/v1/chat/completions', {
             method: 'POST',
@@ -260,23 +269,50 @@ const groqVision = async (buffer, question, mime, opts = {}) => {
 
 // ── Routing ──────────────────────────────────────────────────────────────────
 const ROUTES = {
-    chat: [['gemini', 'lite'], ['groq', 'chat'], ['groq', 'fast']],
-    hard: [['gemini', 'hard'], ['openrouter', 'hard'], ['groq', 'hard']],
-    coding: [['openrouter', 'coding'], ['openrouter', 'hard'], ['gemini', 'hard'], ['groq', 'hard']]
+    chat: [['gemini', 'lite'], ['groq', 'fast'], ['groq', 'chat']],
+    hard: [['gemini', 'hard'], ['groq', 'hard'], ['openrouter', 'hard']],
+    coding: [['openrouter', 'coding'], ['gemini', 'hard'], ['groq', 'hard'], ['openrouter', 'hard']]
 }
 
-const _tryFree = async (provider, slot, run) => {
-    if (!providerEnabled(provider)) return { skipped: 'disabled' }
-    if (!apiKey(provider)) return { skipped: 'no-key' }
-    if (_capReached(provider, slot)) return { skipped: 'daily-cap' }
-    if (_onCooldown(provider, slot)) return { skipped: 'cooldown' }
+// Per-attempt caps (ms). A provider that has not answered by its cap is
+// abandoned for the next one instead of holding the reply hostage.
+const ATTEMPT_CAPS = {
+    'gemini:lite': 12000,
+    'gemini:hard': 20000,
+    'groq:fast': 8000,
+    'groq:chat': 10000,
+    'groq:hard': 12000,
+    'groq:whisper': 30000,
+    'openrouter:hard': 15000,
+    'openrouter:coding': 20000
+}
+const attemptCap = (provider, slot) => ATTEMPT_CAPS[_slotKey(provider, slot)] || 15000
+
+const _tryFree = async (provider, slot, run, kind = 'chat') => {
+    const skip = (reason) => {
+        console.log(`[BRAIN] kind=${kind} ${provider}/${slot} skipped (${reason})`)
+        return { skipped: reason }
+    }
+    if (!providerEnabled(provider)) return skip('disabled')
+    if (!apiKey(provider)) return skip('no-key')
+    if (_capReached(provider, slot)) return skip('daily-cap')
+    if (_onCooldown(provider, slot)) return skip('cooldown')
     _countUse(provider, slot)
+    const t0 = Date.now()
     try {
         const result = await run()
-        return { ok: true, ...result, provider }
+        const latencyMs = Date.now() - t0
+        console.log(`[BRAIN] kind=${kind} ${result.model || `${provider}/${slot}`} ok ${latencyMs}ms`)
+        return { ok: true, ...result, provider, latencyMs }
     } catch (e) {
+        const latencyMs = Date.now() - t0
+        const reason = e.name === 'AbortError' || e.name === 'TimeoutError' ? 'timeout' : (e.status || e.name || 'error')
+        console.log(`[BRAIN] kind=${kind} ${provider}/${slot} failed (${reason}) after ${latencyMs}ms — failing over`)
         if (e.status === 429) _coolDown(provider, slot, e.retryAfter)
-        return { failed: `${provider}/${slot}: ${e.status || e.name || 'error'}` }
+        // 503 = provider overloaded (seen live on Hydrogen): brief
+        // cooldown so the next turn goes straight to a working model.
+        if (e.status === 503) _coolDown(provider, slot, 60)
+        return { failed: `${provider}/${slot}: ${reason}`, latencyMs }
     }
 }
 
@@ -286,19 +322,42 @@ const chat = async (messages, opts = {}) => {
         .map(m => ({ role: m.role || 'user', content: String(m.content || '') }))
     const errors = []
 
+    const kind = ROUTES[opts.kind] ? opts.kind : 'chat'
+    const budget = Math.max(5000, opts.timeout || 30000)
+    const deadline = Date.now() + budget
+    // Reserve time for the Casper fallback; free attempts share the rest.
+    const freeDeadline = Date.now() + Math.max(budget - 8000, Math.floor(budget * 0.6))
+
     if (!opts.sensitive) {
-        const route = ROUTES[opts.kind] || ROUTES.chat
-        for (const [provider, slot] of route) {
+        for (const [index, [provider, slot]] of ROUTES[kind].entries()) {
+            const remaining = freeDeadline - Date.now()
+            if (remaining < 1500) {
+                console.log(`[BRAIN] kind=${kind} free budget exhausted — falling back to Casper`)
+                break
+            }
+            // One hanging provider must not eat the whole free budget:
+            // while fallbacks remain, an attempt gets at most ~55% of
+            // what is left (and never more than its absolute cap).
+            const providersLeft = ROUTES[kind].length - index
+            const share = providersLeft > 1 ? Math.floor(remaining * 0.55) : remaining
+            const attemptOpts = {
+                ...opts,
+                timeout: Math.max(1500, Math.min(attemptCap(provider, slot), share)),
+                maxTokens: opts.maxTokens || (kind === 'chat' ? 2048 : 4096)
+            }
             const run = provider === 'gemini'
-                ? () => geminiChat(slot, list, opts)
-                : () => openAiChat(provider, slot, list, opts)
-            const r = await _tryFree(provider, slot, run)
-            if (r.ok) return { success: true, text: r.text, model: r.model, provider }
+                ? () => geminiChat(slot, list, attemptOpts)
+                : () => openAiChat(provider, slot, list, attemptOpts)
+            const r = await _tryFree(provider, slot, run, kind)
+            if (r.ok) return { success: true, text: r.text, model: r.model, provider, latencyMs: r.latencyMs }
             if (r.failed) errors.push(r.failed)
         }
     }
 
-    const fallback = await xcasper.chat(list, opts)
+    const casperTimeout = Math.max(3000, deadline - Date.now())
+    const casperT0 = Date.now()
+    const fallback = await xcasper.chat(list, { ...opts, timeout: casperTimeout })
+    console.log(`[BRAIN] kind=${kind} casper/${fallback.provider || 'chain'} ${fallback.success ? 'ok' : 'failed'} ${Date.now() - casperT0}ms`)
     if (fallback.success) return fallback
     return {
         success: false,
@@ -317,8 +376,8 @@ const vision = async (buffer, question, mime = 'image/jpeg', opts = {}) => {
     ]
     const errors = []
     for (const [provider, slot, run] of attempts) {
-        const r = await _tryFree(provider, slot, run)
-        if (r.ok) return { success: true, result: r.text, provider: r.model }
+        const r = await _tryFree(provider, slot, run, 'vision')
+        if (r.ok) return { success: true, result: r.text, provider: r.model, latencyMs: r.latencyMs }
         if (r.failed) errors.push(r.failed)
     }
     return { success: false, error: errors.join('; ') || 'free vision providers unavailable' }
@@ -337,7 +396,7 @@ const transcribe = async (buffer, options = {}) => {
         form.append('model', MODELS.groqWhisper())
         form.append('response_format', 'json')
         if (options.language) form.append('language', String(options.language))
-        const t = _timeoutSignal(options.timeout || 60000)
+        const t = _timeoutSignal(Math.min(options.timeout || 60000, attemptCap('groq', 'whisper')))
         try {
             const res = await _fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
                 method: 'POST',
@@ -356,7 +415,7 @@ const transcribe = async (buffer, options = {}) => {
             return { text, model: `groq/${MODELS.groqWhisper()}` }
         } finally { t.done() }
     }
-    const r = await _tryFree('groq', 'whisper', run)
+    const r = await _tryFree('groq', 'whisper', run, 'voice')
     return r.ok
         ? { success: true, text: r.text, provider: r.model }
         : { success: false, error: r.failed || `groq whisper skipped (${r.skipped})` }
@@ -379,6 +438,7 @@ module.exports = {
     brainStatus,
     providerEnabled,
     ROUTES,
+    ATTEMPT_CAPS,
     // Test hooks (mocked providers; no live calls in tests).
     _setFetchForTests: (fn) => { _fetch = fn },
     _resetForTests: () => { _usage.clear(); _cooldownUntil.clear(); _warnedNoKey.clear() }

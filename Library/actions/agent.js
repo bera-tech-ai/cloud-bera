@@ -74,11 +74,11 @@ const {
     gtWattpad
 } = require('./giftedapi')
 
-const callAI = async (systemPrompt, userMsg, timeoutMs) => {
+const callAI = async (systemPrompt, userMsg, timeoutMs, opts = {}) => {
     const messages = []
     if (systemPrompt) messages.push({ role: 'system', content: String(systemPrompt) })
     messages.push({ role: 'user', content: String(userMsg || '') })
-    const result = await brain.chat(messages, { timeout: timeoutMs || 25000, maxChars: 14000, kind: 'coding' })
+    const result = await brain.chat(messages, { timeout: timeoutMs || 25000, maxChars: 14000, kind: opts.kind || 'coding' })
     return result.success
         ? { success: true, text: result.text, model: result.model }
         : { success: false, error: result.error }
@@ -1812,8 +1812,25 @@ const sslCheck = async (domain) => {
 }
 
 const codeGen = async (description, language = 'javascript') => {
-    const sys = `You are an expert ${language} developer. Write complete, working, production-ready code. Return ONLY the code with brief comments, no markdown fences, no preamble.`
-    return callAI(sys, `Write ${language} code for: ${description}`)
+    const sys = `You are an expert ${language} developer. Write complete, working, production-ready code in a single code block, then a short explanation (2-4 lines) of how it works. No preamble before the code.`
+    // Conversational code question: 'hard' route (Hydrogen/GPT-OSS-120B,
+    // ~3-7s measured) not Flint :free (~35s/empty, 2026-12-09). Project
+    // builds keep the coding route via the planner/agent-os.
+    const r = await callAI(sys, `Write ${language} code for: ${description}`, 20000, { kind: 'hard' })
+    // Shape contract: callers read .code (Handler) and .text (planner).
+    // Returning only callAI's {text} made the Handler render literal
+    // "undefined" (live bug 2026-12-09) — always provide both, and an
+    // honest error string on failure.
+    if (r.success && r.text) return { success: true, code: r.text, text: r.text, model: r.model }
+    return { success: false, code: '', text: '', error: r.error || 'Code generation failed — the AI providers did not answer. Please try again.' }
+}
+
+// Render a codeGen result for WhatsApp. Never renders "undefined":
+// success shows the code + explanation, failure shows the honest error.
+const formatCodeGenReply = (task, r) => {
+    const body = r?.success ? (r.code || r.text || '') : ''
+    if (body) return '💻 *Code for: ' + task + '*\n\n' + body
+    return '💻 *Code for: ' + task + '*\n\n❌ ' + (r?.error || 'Code generation failed — please try again.')
 }
 
 const envManager = async (action, key, value) => {
@@ -2038,6 +2055,6 @@ module.exports = {
     codeReview, codeExplain, bugFinder, httpRequest, gitStatus,
     usageStats, errorLogAnalyze, scheduleMessage, backupToGithub,
     sqliteQuery, groupAnalyzer,
-    webScrape, dnsCheck, sslCheck, codeGen, envManager, fileSearch, fileDiff,
+    webScrape, dnsCheck, sslCheck, codeGen, formatCodeGenReply, envManager, fileSearch, fileDiff,
     urlCheck, passwordGen, autoCommitCode, jsonTools, pingHost, whoisLookup, ipLookup
 }

@@ -137,3 +137,51 @@ test('transcribe: Groq Whisper, honest failure without key', async () => {
     assert.equal(r2.success, false)
     assert.match(r2.error, /no-key/)
 })
+
+test('route order reflects measured latency: slow free models last', () => {
+    assert.deepEqual(brain.ROUTES.chat, [['gemini', 'lite'], ['groq', 'fast'], ['groq', 'chat']])
+    assert.deepEqual(brain.ROUTES.hard, [['gemini', 'hard'], ['groq', 'hard'], ['openrouter', 'hard']])
+    assert.ok(brain.ATTEMPT_CAPS['openrouter:hard'] <= 15000)
+    assert.ok(brain.ATTEMPT_CAPS['gemini:lite'] <= 12000)
+})
+
+test('a hanging provider is capped and fails over within budget', async () => {
+    reset({ GEMINI_API_KEY: 'test', GROQ_API_KEY: 'test' })
+    const hosts = []
+    brain._setFetchForTests((url, opts) => {
+        hosts.push(new URL(url).host)
+        if (String(url).includes('googleapis')) {
+            // Hang until the attempt timeout aborts us.
+            return new Promise((_, reject) => {
+                opts.signal.addEventListener('abort', () => {
+                    const e = new Error('aborted'); e.name = 'AbortError'; reject(e)
+                })
+            })
+        }
+        return Promise.resolve(openAiOk('groq fast reply'))
+    })
+    const t0 = Date.now()
+    // 10s total budget: free attempts share budget-8s reserve (min 60%),
+    // so Gemini must be abandoned well before the old 30-60s behaviour.
+    const r = await brain.chat([{ role: 'user', content: 'hi' }], { timeout: 10000 })
+    const elapsed = Date.now() - t0
+    assert.equal(r.provider, 'groq')
+    assert.ok(elapsed < 9000, `failover took ${elapsed}ms`)
+    assert.equal(hosts.filter(h => h.includes('googleapis')).length, 1)
+})
+
+test('Gemini 503 (overloaded) cools down and next turn skips it', async () => {
+    reset({ GEMINI_API_KEY: 'test', GROQ_API_KEY: 'test' })
+    const hosts = []
+    brain._setFetchForTests(async (url) => {
+        hosts.push(new URL(url).host)
+        return String(url).includes('googleapis')
+            ? jsonRes(503, { error: { message: 'high demand' } })
+            : openAiOk('groq reply')
+    })
+    const r1 = await brain.chat([{ role: 'user', content: 'hi' }], { kind: 'hard' })
+    assert.equal(r1.provider, 'groq')
+    const r2 = await brain.chat([{ role: 'user', content: 'hi again' }], { kind: 'hard' })
+    assert.equal(r2.provider, 'groq')
+    assert.equal(hosts.filter(h => h.includes('googleapis')).length, 1, '503 cooldown prevents retrying overloaded model')
+})

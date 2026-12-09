@@ -3737,8 +3737,8 @@ const generateAdvancedReply = async (text, chat, conn, m, opts = {}) => {
         ? '\n\nREPLY LANGUAGE: Use conversational English for user-facing replies unless the user explicitly requests another language. Keep JSON tool-call keys and syntax unchanged.'
         : languagePreference === 'sw'
             ? '\n\nREPLY LANGUAGE: Use natural Swahili for user-facing replies unless the user explicitly requests another language. Keep JSON tool-call keys and syntax unchanged.'
-            : languagePreference === 'sheng'
-                ? '\n\nREPLY LANGUAGE: Use natural Kenyan Sheng with a respectful English/Swahili mix for user-facing replies; avoid overusing slang. Keep JSON tool-call keys and syntax unchanged.'
+            : languagePreference === 'sheng' || languagePreference === 'mixed'
+                ? '\n\nREPLY LANGUAGE: Use a natural mix of English and Kiswahili for user-facing replies. Do not use Sheng slang. Keep JSON tool-call keys and syntax unchanged.'
                 : '\n\nREPLY LANGUAGE: Recognize English, Swahili, Kenyan Sheng, and code-switching. Reply in the language mix of the latest user message, do not force slang, and preserve technical accuracy. Keep JSON tool-call keys and syntax unchanged.'
 
     const messages = [
@@ -3887,7 +3887,7 @@ const generateSimpleReply = async (text, chat, languagePreference = 'en', opts =
                   ? 'Reply in natural Swahili. If the user uses familiar Sheng expressions, you may preserve them.'
                   : languageMode === 'mixed'
                       ? 'Reply in a natural mix of English and Kiswahili, the way people commonly chat in Kenya — simple everyday words from both languages. Do not use Sheng slang.'
-                      : 'Reply in natural Kenyan Sheng with an easy English/Swahili mix. Keep it respectful and do not overuse slang.'
+                      : 'Reply in a natural mix of English and Kiswahili, the way people commonly chat in Kenya — simple everyday words from both languages. Do not use Sheng slang.'
       // ChatBera calls (opts.chatbera / opts.styleProfile) reply AS Bera
       // (persona facts only — no trained style); every other caller keeps
       // the generic Bera AI persona exactly as before.
@@ -3922,7 +3922,7 @@ const generateSimpleReply = async (text, chat, languagePreference = 'en', opts =
           ...getHistory(chat).slice(-8)
       ]
     try {
-        const reply = await callAI(messages, 20000, false, { sensitive: Boolean(memStr) })
+        const reply = await callAI(messages, opts.timeout || 20000, false, { sensitive: Boolean(memStr), kind: opts.kind })
         if (reply?.length > 1) {
             pushHistory(chat, 'assistant', reply)
             return { success: true, reply }
@@ -3933,6 +3933,32 @@ const generateSimpleReply = async (text, chat, languagePreference = 'en', opts =
     }
 }
 
+// ── Fast conversational reply (no agent loop) ───────────────────────────────
+// Deterministic pre-dispatch actions still run first; everything else is a
+// single everyday-chat (or hard, for code questions) brain call with a
+// small system prompt instead of the 31k-char agent tool prompt.
+const generateFastReply = async (text, chat, conn, m, opts = {}) => {
+    try {
+        if (!m?.fromMe && m?.sender) {
+            require('./people-memory')
+                .learnFromMessage({ jid: m.sender, altJid: m?.key?.remoteJidAlt, text, stripTrigger: true })
+                .catch(() => {})
+        }
+    } catch {}
+    try {
+        const pd = await preDispatch(text, m, conn)
+        if (pd?.reply) {
+            pushHistory(chat, 'user', text)
+            pushHistory(chat, 'assistant', pd.reply)
+            return pd
+        }
+    } catch {}
+    return generateSimpleReply(text, chat, opts.languagePreference || 'auto', {
+        kind: opts.kind || 'chat',
+        timeout: opts.timeout || 20000
+    })
+}
+
 const runShell = runBash
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3941,6 +3967,7 @@ const runShell = runBash
 module.exports = {
     generateAdvancedReply,
     generateSimpleReply,
+    generateFastReply,
     buildChatBeraSystemPrompt,
     resolveChatBeraProfile,
     pushHistory,
