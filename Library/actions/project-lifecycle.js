@@ -419,11 +419,12 @@ const lifecycle = async (options = {}) => {
                 // they have linked a key. A non-owner without their own key
                 // stops here — after the code is safely on GitHub — instead
                 // of silently deploying on the owner's account and plan.
-                const requesterBhKey = berahost.getKeyFor(userId)
-                if (!requesterBhKey && !requesterIsOwner) {
+                const resolvedBh = await berahost.resolveKeyFor(userId)
+                if (resolvedBh.error) throw new Error(`Your project is published to GitHub, but ${resolvedBh.error}`)
+                if (!resolvedBh.key && !requesterIsOwner) {
                     throw new Error('Your project is published to GitHub, but deploying needs your own BeraHost account: set your BeraHost API key with .setbhkey in a private chat with me, then ask me to deploy again.')
                 }
-                const bhKey = requesterBhKey || undefined
+                const bhKey = resolvedBh.key || undefined
                 const deployment = await berahost.createWebDeployment({
                     repoUrl: `https://github.com/${owner}/${repo.name || repoName}`,
                     branch: options.branch || 'main',

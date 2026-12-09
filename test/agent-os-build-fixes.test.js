@@ -248,7 +248,7 @@ test('validate replay: KNP shape with truncated mega-page passes all checks', as
     assert.equal(result.success, true, JSON.stringify(result.checks, null, 2))
     assert.equal(byName['file-completeness'], true)
     assert.equal(byName.boot, true)
-    assert.ok(fs.readFileSync(path.join(record.dir, 'public/index.html'), 'utf8').trimEnd().endsWith('</html>'))
+    assert.ok(fs.readFileSync(path.join(record.dir, 'webroot/index.html'), 'utf8').trimEnd().endsWith('</html>'))
 })
 
 test('entrypoint contract detects the KNP stub and heals listen variants', () => {

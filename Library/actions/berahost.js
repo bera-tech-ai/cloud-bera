@@ -6,8 +6,8 @@
 const axios = require('axios')
 
 // Current customer API base from the BeraHost developer documentation.
-const BH_DEFAULT_URL = 'https://berahost-cywge4uc.manus.space'
-const BH_FALLBACK_URLS = [BH_DEFAULT_URL]
+const BH_DEFAULT_URL = 'https://berahost-gbyspbc3.manus.space'
+const BH_FALLBACK_URLS = [BH_DEFAULT_URL, 'https://berahost-cywge4uc.manus.space']
 const getBhBaseUrl = () => {
     const fromDb  = global.db?.data?.settings?.bhApiUrl
     const fromEnv = process.env.BERAHOST_API_URL
@@ -33,6 +33,49 @@ const getKeyFor = userId => {
     const own = global.db?.data?.userSecrets?.[bareNumber(userId)]?.berahostKey
     if (own) return own
     return isOwnerId(userId) ? getKey() : null
+}
+
+// ── Validated key resolution ────────────────────────────────────────────────
+// A stale key saved in settings/userSecrets must not shadow a valid env key
+// (2026-12-09: tenant settings held a dead key, env held the live one, every
+// deploy 401'd). Deploy paths resolve candidates in order and probe each
+// against the API; the first key BeraHost accepts wins.
+const keyCandidatesFor = userId => {
+    const out = []
+    const push = (source, key) => { if (key && !out.some(c => c.key === key)) out.push({ source, key }) }
+    const shared = userId === undefined || userId === null || userId === '' || userId === 'shared'
+    if (!shared) push('your saved BeraHost key (.setbhkey)', global.db?.data?.userSecrets?.[bareNumber(userId)]?.berahostKey)
+    if (shared || isOwnerId(userId)) {
+        push('bot settings key', global.db?.data?.settings?.bhApiKey)
+        push('BH_API_KEY env', process.env.BH_API_KEY)
+        push('BERAHOST_API_KEY env', process.env.BERAHOST_API_KEY)
+    }
+    return out
+}
+const _keyProbeCache = new Map()
+const validateKey = async key => {
+    const cacheKey = require('crypto').createHash('sha256').update(String(key)).digest('hex')
+    const hit = _keyProbeCache.get(cacheKey)
+    if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.ok
+    let ok
+    try {
+        const r = await axios.get(BH_API() + '/web-deployments', { headers: { 'x-api-key': key }, timeout: 10000, validateStatus: () => true })
+        ok = r.status < 400 ? true : (r.status === 401 || r.status === 403 ? false : null)
+    } catch { ok = null } // network trouble: unknown, do not block the deploy
+    if (ok !== null) _keyProbeCache.set(cacheKey, { ok, at: Date.now() })
+    return ok
+}
+const resolveKeyFor = async (userId, probe = validateKey) => {
+    const candidates = keyCandidatesFor(userId)
+    if (!candidates.length) return { key: null, source: null, error: null }
+    const rejected = []
+    for (const c of candidates) {
+        const ok = await probe(c.key)
+        if (ok === true) return { key: c.key, source: c.source, error: null }
+        if (ok === null) return { key: c.key, source: c.source, error: null }
+        rejected.push(c.source)
+    }
+    return { key: null, source: null, error: `BeraHost rejected every configured API key (401) — tried: ${rejected.join(', ')}. Set a valid key with .setbhkey in a private chat.` }
 }
 
 const bh = (options = {}) => {
@@ -403,7 +446,7 @@ const pollForPairCode = async (id, maxWait = 180000, interval = 6000) => {
 
 module.exports = {
     BH_API,
-    getKeyFor,
+    getKeyFor, keyCandidatesFor, validateKey, resolveKeyFor,
     requestCustomerApi,
     listDeployments, deployBot, getDeployment, deleteDeployment,
     startDeployment, stopDeployment, updateEnv,

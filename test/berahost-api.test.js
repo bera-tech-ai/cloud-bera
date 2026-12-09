@@ -37,7 +37,7 @@ test('BeraHost customer API client uses documented URL, auth, methods, paths, an
     process.env.BERAHOST_API_URL = 'https://legacy-host.replit.app'
     global.db = { data: { settings: { bhApiUrl: 'https://legacy-host.replit.app' } } }
     const bh = require('../Library/actions/berahost')
-    assert.equal(bh.BH_API(), 'https://berahost-cywge4uc.manus.space/api')
+    assert.equal(bh.BH_API(), 'https://berahost-gbyspbc3.manus.space/api')
 
     process.env.BERAHOST_API_URL = `http://127.0.0.1:${port}/api/`
     process.env.BH_API_KEY = 'test-scoped-key'

@@ -297,7 +297,7 @@ const parsePlannerJson = (raw, repairMalformed = false) => {
 
 const makePlan = async (record, task, options = {}) => {
     await provisionProjectDatabase(record, { ...options, task: task || record.task })
-    const prompt = `You are the planning layer of Bera AI. Create a safe, executable software-project plan.\nReturn JSON only with this shape: {"summary":"...","steps":[{"action":"write_file","path":"relative path","brief":"detailed description of exactly what the file must contain","command":"...","reason":"..."}]}. The action value shown is an example, not a literal for every step.\nRules: each action must be exactly one of write_file, mkdir, install, build, test, shell; never put a list, pipe, or path in action. Put every relative path only in path. All application files must be relative to the project directory below; do not create an extra project/project_root wrapper folder. Use conventional paths such as src/ only beneath that root. Create a real runnable app, not placeholder text. For write_file steps, never include file content or contentBase64; instead give a detailed, self-contained brief describing exactly what that file must contain (every section, with the real names, prices and text to use) — each file is generated separately from its brief. FILE SIZE CAP (hard rule): every single file must be generatable in ONE model response — brief each file to stay under about 6,000 characters of output. For a simple website, one complete root index.html with inline CSS and JS is best. But for any app/system with multiple portals, roles, dashboards or views (e.g. admin + staff + student portals), NEVER put everything in one mega HTML file: split the frontend into separate files under public/ — public/index.html (landing + login), public/admin.html, public/staff.html, public/student.html (one file per portal/role named in the task), plus shared public/styles.css and public/app.js that every page links. Each portal file contains ONLY that portal's screens and calls the same backend API; shared CSS/JS lives in the shared files, never duplicated inline. The same cap applies to server.js: keep it compact (terse helpers, seed data as compact arrays) so it fits one response. Write real content for every section the task asks for (real names, real prices, real text) — never placeholder, lorem ipsum, or "add your own content" text, and never copy the task/request text into the page. A website must include a root index.html or a package.json with a working start/build script and its application entrypoint. Every website brief must also carry a design direction: the colour palette and theme treatment from the task (commit to it — e.g. neon means a dark site with glowing accents), Google Fonts pairing, which sections get photos (the file generator has a verified photo library — say 'use library photos for the hero and gallery'), and a mobile-first responsive layout that stacks on phones. Stack contract for ANY server app or system: the plan MUST include a package.json at the project ROOT whose start script runs a server entrypoint file that is ALSO at the project ROOT (server.js) — never put the only entrypoint inside src/. SINGLE-FILE BACKEND RULE: put ALL backend code in that one root server.js — every route, middleware, helper and the data access live in that file; ${dataStoreInstruction(record)}. Never split the backend into src/, routes/, models/, controllers/ or middleware/ files, and never require a relative path that is not a file the plan itself creates at exactly that path — multi-file backends generated file-by-file disagree about paths and crash on boot (Cannot find module). Static frontend files (public/*.html/css/js) may be separate. Use ONLY plain Node.js (built-in http or Express) with static HTML/CSS/JS; never use Vue, React, Angular, Svelte, TypeScript, .vue/.jsx/.tsx files, SQL schema files, bundlers, or any build/compilation step — the app is deployed exactly as written. Never invent deployment tools or commands (no surf, vercel, netlify, or firebase CLIs). Dependency versions: only use real, well-known versions (express ^4.19.2, dotenv ^16.4.5, cors ^2.8.5); never invent a version number — if unsure, use "*" as the version. Only list dependencies the code actually imports, and only packages that really exist on npm (express, dotenv, cors, morgan, bcrypt, jsonwebtoken and similar well-known ones); never invent package names. In briefs for Express servers, specify the built-in express.json() middleware for request bodies — never a body-parser package. All .js files use CommonJS (require/module.exports) — never ESM import/export syntax. Do not plan test files or a test script unless the task explicitly asks for tests. Do not use secrets or delete files; prefer write_file for source changes; use shell only for one standalone npm/pnpm/yarn install/add or build/test command, never chain commands or use node, python, or git. Do not create Git repositories, run git init/add/commit/push, configure remotes, or deploy; Bera handles its local checkpoint after validation and requires separate approval for GitHub/deployment.${record.database?.provisioned ? ` ${databaseContractText(record)} In the server.js brief, specify the pg Pool setup, every table with its columns, and the seed data exactly.` : ''}\nProject directory: ${record.dir}\nExisting inspection: ${JSON.stringify(inspect(record.dir))}\nTask: ${String(task || record.task).slice(0, 12000)}`
+    const prompt = `You are the planning layer of Bera AI. Create a safe, executable software-project plan.\nReturn JSON only with this shape: {"summary":"...","steps":[{"action":"write_file","path":"relative path","brief":"detailed description of exactly what the file must contain","command":"...","reason":"..."}]}. The action value shown is an example, not a literal for every step.\nRules: each action must be exactly one of write_file, mkdir, install, build, test, shell; never put a list, pipe, or path in action. Put every relative path only in path. All application files must be relative to the project directory below; do not create an extra project/project_root wrapper folder. Use conventional paths such as src/ only beneath that root. Create a real runnable app, not placeholder text. For write_file steps, never include file content or contentBase64; instead give a detailed, self-contained brief describing exactly what that file must contain (every section, with the real names, prices and text to use) — each file is generated separately from its brief. FILE SIZE CAP (hard rule): every single file must be generatable in ONE model response — brief each file to stay under about 6,000 characters of output. For a simple website, one complete root index.html with inline CSS and JS is best. But for any app/system with multiple portals, roles, dashboards or views (e.g. admin + staff + student portals), NEVER put everything in one mega HTML file: split the frontend into separate files under webroot/ (NEVER public/ — the host treats public/ as a static site and will not run the server) — webroot/index.html (landing + login), webroot/admin.html, webroot/staff.html, webroot/student.html (one file per portal/role named in the task), plus shared webroot/styles.css and webroot/app.js that every page links. Each portal file contains ONLY that portal's screens and calls the same backend API; shared CSS/JS lives in the shared files, never duplicated inline. The same cap applies to server.js: keep it compact (terse helpers, seed data as compact arrays) so it fits one response. Write real content for every section the task asks for (real names, real prices, real text) — never placeholder, lorem ipsum, or "add your own content" text, and never copy the task/request text into the page. A website must include a root index.html or a package.json with a working start/build script and its application entrypoint. Every website brief must also carry a design direction: the colour palette and theme treatment from the task (commit to it — e.g. neon means a dark site with glowing accents), Google Fonts pairing, which sections get photos (the file generator has a verified photo library — say 'use library photos for the hero and gallery'), and a mobile-first responsive layout that stacks on phones. Stack contract for ANY server app or system: the plan MUST include a package.json at the project ROOT whose start script runs a server entrypoint file that is ALSO at the project ROOT (server.js) — never put the only entrypoint inside src/. SINGLE-FILE BACKEND RULE: put ALL backend code in that one root server.js — every route, middleware, helper and the data access live in that file; ${dataStoreInstruction(record)}. Never split the backend into src/, routes/, models/, controllers/ or middleware/ files, and never require a relative path that is not a file the plan itself creates at exactly that path — multi-file backends generated file-by-file disagree about paths and crash on boot (Cannot find module). Static frontend files (webroot/*.html/css/js — never public/, the host would serve it static-only and never run server.js) may be separate; server.js must serve them with express.static('webroot'). Use ONLY plain Node.js (built-in http or Express) with static HTML/CSS/JS; never use Vue, React, Angular, Svelte, TypeScript, .vue/.jsx/.tsx files, SQL schema files, bundlers, or any build/compilation step — the app is deployed exactly as written. Never invent deployment tools or commands (no surf, vercel, netlify, or firebase CLIs). Dependency versions: only use real, well-known versions (express ^4.19.2, dotenv ^16.4.5, cors ^2.8.5); never invent a version number — if unsure, use "*" as the version. Only list dependencies the code actually imports, and only packages that really exist on npm (express, dotenv, cors, morgan, bcrypt, jsonwebtoken and similar well-known ones); never invent package names. In briefs for Express servers, specify the built-in express.json() middleware for request bodies — never a body-parser package. All .js files use CommonJS (require/module.exports) — never ESM import/export syntax. Do not plan test files or a test script unless the task explicitly asks for tests. Do not use secrets or delete files; prefer write_file for source changes; use shell only for one standalone npm/pnpm/yarn install/add or build/test command, never chain commands or use node, python, or git. Do not create Git repositories, run git init/add/commit/push, configure remotes, or deploy; Bera handles its local checkpoint after validation and requires separate approval for GitHub/deployment.${record.database?.provisioned ? ` ${databaseContractText(record)} In the server.js brief, specify the pg Pool setup, every table with its columns, and the seed data exactly.` : ''}\nProject directory: ${record.dir}\nExisting inspection: ${JSON.stringify(inspect(record.dir))}\nTask: ${String(task || record.task).slice(0, 12000)}`
     await notifyProgress(options, { phase: 'planning' })
     const result = await brain.chat([{ role: 'system', content: prompt }, { role: 'user', content: String(task || record.task) }], {
         timeout: 45000,
@@ -382,8 +382,8 @@ const makePlan = async (record, task, options = {}) => {
         const steps = wantsServer
             ? [
                 { action: 'write_file', path: 'package.json', brief: 'Root package.json for the app described in the project task: name, main server.js, start script "node server.js", and only the well-known dependencies the server code imports (express if needed).' },
-                { action: 'write_file', path: 'server.js', brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it), every route the task needs, ' + dataStoreInstruction(record) + ', serves the static frontend from public/, listens on process.env.PORT.' },
-                { action: 'write_file', path: 'public/index.html', brief: 'The frontend landing/login page for the app described in the project task: one compact HTML file (under 6000 characters) linking shared styles.css/app.js if the plan creates them, implementing the public sections and login the task asks for, with the real names, prices and text from the task. If the task names multiple portals/roles, this file is ONLY the landing + login — each portal gets its own file (admin.html, staff.html, student.html).' }
+                { action: 'write_file', path: 'server.js', brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it), every route the task needs, ' + dataStoreInstruction(record) + ', serves the static frontend from webroot/ via express.static("webroot"), listens on process.env.PORT.' },
+                { action: 'write_file', path: 'webroot/index.html', brief: 'The frontend landing/login page for the app described in the project task: one compact HTML file (under 6000 characters) linking shared styles.css/app.js if the plan creates them, implementing the public sections and login the task asks for, with the real names, prices and text from the task. If the task names multiple portals/roles, this file is ONLY the landing + login — each portal gets its own file (admin.html, staff.html, student.html).' }
             ]
             : [
                 { action: 'write_file', path: 'index.html', brief: 'A complete, responsive one-page website for exactly what the project task describes: one self-contained HTML file with inline CSS and JS, every section the task asks for, with the real names, prices and text from the task. No placeholder content.' }
@@ -419,14 +419,14 @@ const makePlan = async (record, task, options = {}) => {
     {
         const paths = plan.steps.filter(st => st.action === 'write_file').map(st => String(st.path || '').replace(/^\.\//, ''))
         const hasPackage = paths.includes('package.json')
-        const hasPublicHtml = paths.some(x => x === 'public/index.html')
+        const hasPublicHtml = paths.some(x => x === 'public/index.html' || x === 'webroot/index.html')
         const hasServer = paths.some(x => ['server.js', 'index.js', 'app.js'].includes(x))
         const hasRootHtml = paths.includes('index.html')
         if ((hasPackage || hasPublicHtml) && !hasServer && !hasRootHtml) {
             plan.steps.push({
                 action: 'write_file',
                 path: 'server.js',
-                brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it, with express.json() for bodies), every API route the frontend calls, ' + dataStoreInstruction(record) + ', serves the static frontend from public/, listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must exist and run standalone with `node server.js`.'
+                brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it, with express.json() for bodies), every API route the frontend calls, ' + dataStoreInstruction(record) + ', serves the static frontend from webroot/ via express.static("webroot"), listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must exist and run standalone with `node server.js`.'
             })
             if (!hasPackage) {
                 plan.steps.unshift({
@@ -503,7 +503,7 @@ const photoLibraryFor = (text) => {
 // entry HTML must carry a viewport meta and at least one CSS
 // @media query, or validation fails and the repair loop fixes it.
 const responsiveDesignCheck = (record) => {
-    const candidates = ['index.html', 'public/index.html', 'src/index.html']
+    const candidates = ['index.html', 'public/index.html', 'webroot/index.html', 'src/index.html']
     const found = candidates.filter(rel => { try { return fs.statSync(path.join(record.dir, rel)).isFile() } catch { return false } })
     if (!found.length) return null
     const problems = []
@@ -565,7 +565,7 @@ const ensureResponsiveHtml = html => {
 }
 const ensureResponsiveDesign = record => {
     let fixed = 0
-    for (const rel of ['index.html', 'public/index.html', 'src/index.html']) {
+    for (const rel of ['index.html', 'public/index.html', 'webroot/index.html', 'src/index.html']) {
         const full = path.join(record.dir, rel)
         let html
         try { html = fs.readFileSync(full, 'utf8') } catch { continue }
@@ -668,11 +668,11 @@ const healIncompleteHtml = html => {
 
 const listHtmlFiles = record => {
     const found = []
-    for (const rel of ['index.html', 'admin.html', 'staff.html', 'student.html', 'public/index.html', 'public/admin.html', 'public/staff.html', 'public/student.html', 'src/index.html']) {
+    for (const rel of ['index.html', 'admin.html', 'staff.html', 'student.html', 'public/index.html', 'public/admin.html', 'public/staff.html', 'public/student.html', 'webroot/index.html', 'webroot/admin.html', 'webroot/staff.html', 'webroot/student.html', 'src/index.html']) {
         try { if (fs.statSync(path.join(record.dir, rel)).isFile()) found.push(rel) } catch {}
     }
     // Any other top-level/public HTML the planner invented.
-    for (const sub of ['', 'public']) {
+    for (const sub of ['', 'public', 'webroot']) {
         try {
             for (const name of fs.readdirSync(path.join(record.dir, sub))) {
                 if (/\.html?$/i.test(name)) {
@@ -1416,7 +1416,7 @@ const reconcileEntrypoint = record => {
         // public/ holds static assets — a file there is never the server
         // entrypoint, even when it shares the name (a plan wrote both
         // public/js/app.js and src/app.js in one live build).
-        const serverCandidates = found.filter(rel => !rel.startsWith('public/'))
+        const serverCandidates = found.filter(rel => !rel.startsWith('public/') && !rel.startsWith('webroot/'))
         let candidate = serverCandidates.length === 1 ? serverCandidates[0] : null
         if (!candidate && serverCandidates.length > 1) {
             // Several same-named server files: the entrypoint is the one
@@ -1556,7 +1556,7 @@ const executeStep = async (record, step, options = {}) => {
             // A stub server.js ("exports.test = true;") passes syntax
             // and entrypoint checks, then boot exits code 0 silently.
             // Never write it — regenerate the real backend instead.
-            const regen = await generateFileContent(record, { ...step, brief: step.brief || `The complete single-file backend for the app described in the project task, COMPACT (under 6500 characters): plain CommonJS Node with Express and express.json(), every API route the frontend calls, data in a JSON file under data/, serves static files from public/, and an unconditional top-level listen on process.env.PORT || 3000 bound to 0.0.0.0 with a console.log startup line.` }, options)
+            const regen = await generateFileContent(record, { ...step, brief: step.brief || `The complete single-file backend for the app described in the project task, COMPACT (under 6500 characters): plain CommonJS Node with Express and express.json(), every API route the frontend calls, data in a JSON file under data/, serves static files from webroot/ via express.static('webroot'), and an unconditional top-level listen on process.env.PORT || 3000 bound to 0.0.0.0 with a console.log startup line.` }, options)
             if (!regen.success) return { success: false, output: `Refused to write stub ${step.path} (no listen() call — it would exit silently at boot), and regeneration failed: ${regen.error}` }
             content = regen.text
         }
@@ -2121,7 +2121,7 @@ const ensureEntrypointFile = async (record, options = {}) => {
         const generated = await generateFileContent(record, {
             action: 'write_file',
             path: target,
-            brief: `The complete single-file backend for the app described in the project task, COMPACT (under 6500 characters total — terse code, no comments, short helper names): plain CommonJS Node with Express and express.json(), every API route the frontend in public/ calls, ${dataStoreInstruction(record)}, serves the static frontend from public/, listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must run standalone with \`node ${target}\`.`
+            brief: `The complete single-file backend for the app described in the project task, COMPACT (under 6500 characters total — terse code, no comments, short helper names): plain CommonJS Node with Express and express.json(), every API route the frontend in webroot/ calls, ${dataStoreInstruction(record)}, serves the static frontend from webroot/ via express.static('webroot'), listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must run standalone with \`node ${target}\`.`
         }, options)
         if (!generated.success) { event(record, 'entrypoint_generation_failed', { path: target, error: String(generated.error || '').slice(0, 300) }); return null }
         fs.mkdirSync(path.dirname(full), { recursive: true })
@@ -2131,10 +2131,51 @@ const ensureEntrypointFile = async (record, options = {}) => {
     } catch { return null }
 }
 
+// BeraHost treats a folder named public/ (or dist/build/out) as a static
+// site and never runs the server (KNP bot build 2026-12-09: deployed
+// "running" but every API route 404'd). Rename public/ -> webroot/ and
+// rewrite static references deterministically before validation/deploy.
+const ensureWebrootDir = record => {
+    try {
+        const pub = path.join(record.dir, 'public')
+        const web = path.join(record.dir, 'webroot')
+        if (!fs.existsSync(pub) || !fs.statSync(pub).isDirectory() || fs.existsSync(web)) return false
+        const hasServer = ['server.js', 'index.js', 'app.js'].some(f => fs.existsSync(path.join(record.dir, f)))
+        if (!hasServer) return false
+        fs.renameSync(pub, web)
+        for (const f of fs.readdirSync(record.dir)) {
+            if (!/\.(js|cjs|mjs)$/.test(f)) continue
+            const full = path.join(record.dir, f)
+            const before = fs.readFileSync(full, 'utf8')
+            const after = before
+                .replace(/express\.static\(\s*(['"])public\1\s*\)/g, "express.static('webroot')")
+                .replace(/(path\.join\(\s*__dirname\s*,\s*)(['"])public\2/g, "$1'webroot'")
+            if (after !== before) fs.writeFileSync(full, after)
+        }
+        return true
+    } catch { return false }
+}
+
+// A server that serves a static folder with no index.html hands users a
+// 404 at / while every other check passes (same KNP build). Name it.
+const frontendEntryCheck = record => {
+    try {
+        for (const dir of ['webroot', 'public']) {
+            const full = path.join(record.dir, dir)
+            if (fs.existsSync(full) && fs.statSync(full).isDirectory()) {
+                if (fs.existsSync(path.join(full, 'index.html'))) return { name: 'frontend-entry', success: true, output: `${dir}/index.html present` }
+                return { name: 'frontend-entry', success: false, output: `${dir}/ has no index.html — the site root / would 404. Generate ${dir}/index.html (landing + login) wired to the existing API routes and assets.` }
+            }
+        }
+        return null
+    } catch { return null }
+}
+
 const validate = async (record, options = {}) => {
     // Declare packages the code requires but package.json forgot, so the
     // install check below actually installs them (KNP express-session).
     scrubConnectionStrings(record)
+    ensureWebrootDir(record)
     ensureDatabaseWiring(record)
     ensureProjectDependencies(record)
     ensureAuthMiddlewareAliases(record)
@@ -2157,6 +2198,8 @@ const validate = async (record, options = {}) => {
     if (completeness) checks.push(completeness)
     const persistence = databasePersistenceCheck(record)
     if (persistence) checks.push(persistence)
+    const frontend = frontendEntryCheck(record)
+    if (frontend) checks.push(frontend)
     record.checks = checks
     const success = checks.length > 0 && checks.every(c => c.success)
     update(record, { stage: success ? 'validated' : 'validation_failed', status: success ? 'validated' : 'validation_failed' })
@@ -2542,4 +2585,4 @@ const run = async options => {
     return { success: true, record, validation, screenshot: previewScreenshot }
 }
 
-module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck, entrypointTarget, entrypointContractProblems, healListenContract, ensureEntrypointContract, briefNeedsDatabase, projectDbSchema, databaseContractText, provisionProjectDatabase, dropProjectDatabase, databaseEnvVars, databaseNote, scrubConnectionStrings, ensureDatabaseWiring, databasePersistenceCheck }
+module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck, entrypointTarget, entrypointContractProblems, healListenContract, ensureEntrypointContract, briefNeedsDatabase, projectDbSchema, databaseContractText, provisionProjectDatabase, dropProjectDatabase, databaseEnvVars, databaseNote, scrubConnectionStrings, ensureDatabaseWiring, databasePersistenceCheck, ensureWebrootDir, frontendEntryCheck }
