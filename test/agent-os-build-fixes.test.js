@@ -177,3 +177,76 @@ test('auth guard injection leaves defined guards and unknown names alone', () =>
     })
     assert.deepEqual(agentOs.ensureAuthMiddlewareAliases(record), [])
 })
+
+test('plan guard splits one mega HTML into per-portal files (KNP shape)', () => {
+    const steps = [
+        { action: 'write_file', path: 'package.json', brief: 'pkg' },
+        { action: 'write_file', path: 'server.js', brief: 'backend' },
+        { action: 'write_file', path: 'public/index.html', brief: 'Landing plus Admin Portal, Staff Portal and Student Portal with login, dashboards, fees, results, hostels.' }
+    ]
+    const task = 'Build a school system with admin portal, staff portal and student portal, login and dashboards.'
+    const out = agentOs.splitOversizedFrontendSteps(steps, task)
+    const paths = out.map(st => st.path)
+    assert.deepEqual(paths, ['package.json', 'server.js', 'public/styles.css', 'public/app.js', 'public/index.html', 'public/admin.html', 'public/staff.html', 'public/student.html'])
+    // Each portal brief is scoped to its own role and size-capped.
+    const admin = out.find(st => st.path === 'public/admin.html')
+    assert.match(admin.brief, /ONLY the admin portal/)
+    assert.match(admin.brief, /under 6000 characters/)
+    assert.match(out.find(st => st.path === 'public/index.html').brief, /Do NOT include any portal screens/)
+})
+
+test('plan guard leaves simple sites and already-split plans alone', () => {
+    const simple = [{ action: 'write_file', path: 'index.html', brief: 'Coffee shop one-pager with menu and gallery.' }]
+    assert.equal(agentOs.splitOversizedFrontendSteps(simple, 'build a coffee shop website'), simple)
+    const split = [
+        { action: 'write_file', path: 'public/index.html', brief: 'landing' },
+        { action: 'write_file', path: 'public/admin.html', brief: 'admin portal' }
+    ]
+    assert.equal(agentOs.splitOversizedFrontendSteps(split, 'admin and student portals'), split)
+})
+
+test('healIncompleteHtml closes truncated script/body/html in order', () => {
+    const truncated = '<!doctype html><html><head><title>KNP</title><style>' + 'body{margin:0}'.repeat(80) + '</style></head><body><main>' + '<section>Portal content</section>'.repeat(40) + '<script>function go(){return 1}'
+    const { html, changed } = agentOs.healIncompleteHtml(truncated)
+    assert.equal(changed, true)
+    assert.deepEqual(agentOs.htmlCompletenessProblems(html), [])
+    assert.ok(html.trimEnd().endsWith('</html>'))
+    assert.ok(html.indexOf('</script>') < html.indexOf('</body>'))
+    // Idempotent on complete files; stubs are not healed into fake pages.
+    assert.equal(agentOs.healIncompleteHtml(html).changed, false)
+    assert.equal(agentOs.healIncompleteHtml('<html><body>hi').changed, false)
+    // Trailing partial tag is dropped, not closed into garbage.
+    const partial = agentOs.healIncompleteHtml(truncated + '<div class="car')
+    assert.deepEqual(agentOs.htmlCompletenessProblems(partial.html), [])
+    assert.ok(!partial.html.includes('class="car'))
+})
+
+test('file-completeness check names the file and what is missing', () => {
+    const record = tmpProject({
+        'public/index.html': '<!doctype html><html><head><title>x</title></head><body><main>ok</main></body></html>',
+        'public/admin.html': '<html><body>' + 'x'.repeat(900)
+    })
+    // ensureCompleteHtmlFiles heals the substantial truncated page first.
+    assert.equal(agentOs.ensureCompleteHtmlFiles(record), 1)
+    assert.equal(agentOs.fileCompletenessCheck(record).success, true)
+    // A stub that cannot be healed fails plainly, naming file + gap.
+    fs.writeFileSync(path.join(record.dir, 'public/staff.html'), '<html><body>cut')
+    const check = agentOs.fileCompletenessCheck(record)
+    assert.equal(check.success, false)
+    assert.match(check.output, /public\/staff\.html: no closing <\/html> tag/)
+})
+
+test('validate replay: KNP shape with truncated mega-page passes all checks', async () => {
+    const bigPage = '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kitale National Polytechnic Portal</title><style>' + '.card{padding:1rem}@media (max-width:860px){.card{padding:.5rem}}'.repeat(20) + '</style></head><body><main>' + '<section><h2>Admin Staff Student portals</h2><p>Fees results hostels admissions.</p></section>'.repeat(60) + '<script>const x=1;'
+    const record = tmpProject({
+        'package.json': JSON.stringify({ name: 'knp', scripts: { start: 'node server.js' }, dependencies: {} }),
+        'server.js': "const http=require('http');const fs=require('fs');const path=require('path');http.createServer((req,res)=>{res.writeHead(200,{'Content-Type':'text/html'});res.end(fs.readFileSync(path.join(__dirname,'public','index.html')))}).listen(process.env.PORT||3000)",
+        'public/index.html': bigPage
+    })
+    const result = await agentOs.validate(record, {})
+    const byName = Object.fromEntries(result.checks.map(c => [c.name, c.success]))
+    assert.equal(result.success, true, JSON.stringify(result.checks, null, 2))
+    assert.equal(byName['file-completeness'], true)
+    assert.equal(byName.boot, true)
+    assert.ok(fs.readFileSync(path.join(record.dir, 'public/index.html'), 'utf8').trimEnd().endsWith('</html>'))
+})

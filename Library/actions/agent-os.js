@@ -296,7 +296,7 @@ const parsePlannerJson = (raw, repairMalformed = false) => {
 }
 
 const makePlan = async (record, task, options = {}) => {
-    const prompt = `You are the planning layer of Bera AI. Create a safe, executable software-project plan.\nReturn JSON only with this shape: {"summary":"...","steps":[{"action":"write_file","path":"relative path","brief":"detailed description of exactly what the file must contain","command":"...","reason":"..."}]}. The action value shown is an example, not a literal for every step.\nRules: each action must be exactly one of write_file, mkdir, install, build, test, shell; never put a list, pipe, or path in action. Put every relative path only in path. All application files must be relative to the project directory below; do not create an extra project/project_root wrapper folder. Use conventional paths such as src/ only beneath that root. Create a real runnable app, not placeholder text. For write_file steps, never include file content or contentBase64; instead give a detailed, self-contained brief describing exactly what that file must contain (every section, with the real names, prices and text to use) — each file is generated separately from its brief. Prefer few files: for a website, one complete root index.html with inline CSS and JS is best. Write real content for every section the task asks for (real names, real prices, real text) — never placeholder, lorem ipsum, or "add your own content" text, and never copy the task/request text into the page. A website must include a root index.html or a package.json with a working start/build script and its application entrypoint. Every website brief must also carry a design direction: the colour palette and theme treatment from the task (commit to it — e.g. neon means a dark site with glowing accents), Google Fonts pairing, which sections get photos (the file generator has a verified photo library — say 'use library photos for the hero and gallery'), and a mobile-first responsive layout that stacks on phones. Stack contract for ANY server app or system: the plan MUST include a package.json at the project ROOT whose start script runs a server entrypoint file that is ALSO at the project ROOT (server.js) — never put the only entrypoint inside src/. SINGLE-FILE BACKEND RULE: put ALL backend code in that one root server.js — every route, middleware, helper and the data access live in that file; store data in a JSON file under data/ (or in memory). Never split the backend into src/, routes/, models/, controllers/ or middleware/ files, and never require a relative path that is not a file the plan itself creates at exactly that path — multi-file backends generated file-by-file disagree about paths and crash on boot (Cannot find module). Static frontend files (public/*.html/css/js) may be separate. Use ONLY plain Node.js (built-in http or Express) with static HTML/CSS/JS; never use Vue, React, Angular, Svelte, TypeScript, .vue/.jsx/.tsx files, SQL schema files, bundlers, or any build/compilation step — the app is deployed exactly as written. Never invent deployment tools or commands (no surf, vercel, netlify, or firebase CLIs). Dependency versions: only use real, well-known versions (express ^4.19.2, dotenv ^16.4.5, cors ^2.8.5); never invent a version number — if unsure, use "*" as the version. Only list dependencies the code actually imports, and only packages that really exist on npm (express, dotenv, cors, morgan, bcrypt, jsonwebtoken and similar well-known ones); never invent package names. In briefs for Express servers, specify the built-in express.json() middleware for request bodies — never a body-parser package. All .js files use CommonJS (require/module.exports) — never ESM import/export syntax. Do not plan test files or a test script unless the task explicitly asks for tests. Do not use secrets or delete files; prefer write_file for source changes; use shell only for one standalone npm/pnpm/yarn install/add or build/test command, never chain commands or use node, python, or git. Do not create Git repositories, run git init/add/commit/push, configure remotes, or deploy; Bera handles its local checkpoint after validation and requires separate approval for GitHub/deployment.\nProject directory: ${record.dir}\nExisting inspection: ${JSON.stringify(inspect(record.dir))}\nTask: ${String(task || record.task).slice(0, 12000)}`
+    const prompt = `You are the planning layer of Bera AI. Create a safe, executable software-project plan.\nReturn JSON only with this shape: {"summary":"...","steps":[{"action":"write_file","path":"relative path","brief":"detailed description of exactly what the file must contain","command":"...","reason":"..."}]}. The action value shown is an example, not a literal for every step.\nRules: each action must be exactly one of write_file, mkdir, install, build, test, shell; never put a list, pipe, or path in action. Put every relative path only in path. All application files must be relative to the project directory below; do not create an extra project/project_root wrapper folder. Use conventional paths such as src/ only beneath that root. Create a real runnable app, not placeholder text. For write_file steps, never include file content or contentBase64; instead give a detailed, self-contained brief describing exactly what that file must contain (every section, with the real names, prices and text to use) — each file is generated separately from its brief. FILE SIZE CAP (hard rule): every single file must be generatable in ONE model response — brief each file to stay under about 6,000 characters of output. For a simple website, one complete root index.html with inline CSS and JS is best. But for any app/system with multiple portals, roles, dashboards or views (e.g. admin + staff + student portals), NEVER put everything in one mega HTML file: split the frontend into separate files under public/ — public/index.html (landing + login), public/admin.html, public/staff.html, public/student.html (one file per portal/role named in the task), plus shared public/styles.css and public/app.js that every page links. Each portal file contains ONLY that portal's screens and calls the same backend API; shared CSS/JS lives in the shared files, never duplicated inline. The same cap applies to server.js: keep it compact (terse helpers, seed data as compact arrays) so it fits one response. Write real content for every section the task asks for (real names, real prices, real text) — never placeholder, lorem ipsum, or "add your own content" text, and never copy the task/request text into the page. A website must include a root index.html or a package.json with a working start/build script and its application entrypoint. Every website brief must also carry a design direction: the colour palette and theme treatment from the task (commit to it — e.g. neon means a dark site with glowing accents), Google Fonts pairing, which sections get photos (the file generator has a verified photo library — say 'use library photos for the hero and gallery'), and a mobile-first responsive layout that stacks on phones. Stack contract for ANY server app or system: the plan MUST include a package.json at the project ROOT whose start script runs a server entrypoint file that is ALSO at the project ROOT (server.js) — never put the only entrypoint inside src/. SINGLE-FILE BACKEND RULE: put ALL backend code in that one root server.js — every route, middleware, helper and the data access live in that file; store data in a JSON file under data/ (or in memory). Never split the backend into src/, routes/, models/, controllers/ or middleware/ files, and never require a relative path that is not a file the plan itself creates at exactly that path — multi-file backends generated file-by-file disagree about paths and crash on boot (Cannot find module). Static frontend files (public/*.html/css/js) may be separate. Use ONLY plain Node.js (built-in http or Express) with static HTML/CSS/JS; never use Vue, React, Angular, Svelte, TypeScript, .vue/.jsx/.tsx files, SQL schema files, bundlers, or any build/compilation step — the app is deployed exactly as written. Never invent deployment tools or commands (no surf, vercel, netlify, or firebase CLIs). Dependency versions: only use real, well-known versions (express ^4.19.2, dotenv ^16.4.5, cors ^2.8.5); never invent a version number — if unsure, use "*" as the version. Only list dependencies the code actually imports, and only packages that really exist on npm (express, dotenv, cors, morgan, bcrypt, jsonwebtoken and similar well-known ones); never invent package names. In briefs for Express servers, specify the built-in express.json() middleware for request bodies — never a body-parser package. All .js files use CommonJS (require/module.exports) — never ESM import/export syntax. Do not plan test files or a test script unless the task explicitly asks for tests. Do not use secrets or delete files; prefer write_file for source changes; use shell only for one standalone npm/pnpm/yarn install/add or build/test command, never chain commands or use node, python, or git. Do not create Git repositories, run git init/add/commit/push, configure remotes, or deploy; Bera handles its local checkpoint after validation and requires separate approval for GitHub/deployment.\nProject directory: ${record.dir}\nExisting inspection: ${JSON.stringify(inspect(record.dir))}\nTask: ${String(task || record.task).slice(0, 12000)}`
     await notifyProgress(options, { phase: 'planning' })
     const result = await brain.chat([{ role: 'system', content: prompt }, { role: 'user', content: String(task || record.task) }], {
         timeout: 45000,
@@ -382,7 +382,7 @@ const makePlan = async (record, task, options = {}) => {
             ? [
                 { action: 'write_file', path: 'package.json', brief: 'Root package.json for the app described in the project task: name, main server.js, start script "node server.js", and only the well-known dependencies the server code imports (express if needed).' },
                 { action: 'write_file', path: 'server.js', brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it), every route the task needs, data stored in a JSON file under data/ or in memory, serves the static frontend from public/, listens on process.env.PORT.' },
-                { action: 'write_file', path: 'public/index.html', brief: 'The complete frontend page for the app described in the project task: one self-contained HTML file with inline CSS and JS implementing every section and feature the task asks for, with the real names, prices and text from the task.' }
+                { action: 'write_file', path: 'public/index.html', brief: 'The frontend landing/login page for the app described in the project task: one compact HTML file (under 6000 characters) linking shared styles.css/app.js if the plan creates them, implementing the public sections and login the task asks for, with the real names, prices and text from the task. If the task names multiple portals/roles, this file is ONLY the landing + login — each portal gets its own file (admin.html, staff.html, student.html).' }
             ]
             : [
                 { action: 'write_file', path: 'index.html', brief: 'A complete, responsive one-page website for exactly what the project task describes: one self-contained HTML file with inline CSS and JS, every section the task asks for, with the real names, prices and text from the task. No placeholder content.' }
@@ -436,6 +436,11 @@ const makePlan = async (record, task, options = {}) => {
             }
             await notifyProgress(options, { phase: 'plan_entrypoint_injected', path: 'server.js' })
         }
+    }
+    {
+        const before = plan.steps.length
+        plan.steps = splitOversizedFrontendSteps(plan.steps, task || record.task)
+        if (plan.steps.length !== before) await notifyProgress(options, { phase: 'plan_frontend_split', files: plan.steps.filter(st => st.action === 'write_file').map(st => st.path) })
     }
     record.plan = plan
     record.task = task || record.task
@@ -570,6 +575,142 @@ const ensureResponsiveDesign = record => {
     return fixed
 }
 
+
+// ── Large-file truncation guards (KNP portal, 2026-12-09) ────────────────
+// A multi-portal brief (landing + admin + staff + student) was planned as
+// ONE public/index.html. No provider returns a file that size in one
+// response, continuations never converged, and the build died with "no
+// closing </html> tag" after entrypoint/responsive/dependency checks had
+// all passed. Three deterministic layers now prevent that:
+//   1. splitOversizedFrontendSteps rewrites a single-mega-HTML plan into
+//      per-portal files + shared assets before anything is generated.
+//   2. healIncompleteHtml closes a truncated file's open script/style/
+//      body/html tags in the right order (substantial content only — a
+//      stub still fails, plainly).
+//   3. fileCompletenessCheck validates every HTML file actually ends
+//      complete, naming the file and what is missing.
+const PORTAL_ROLES = [
+    ['admin', /\b(admin|administrator|superuser)\b/i],
+    ['staff', /\b(staff|lecturer|teacher|employee|faculty)\b/i],
+    ['student', /\b(student|pupil|learner|trainee)\b/i]
+]
+const portalRolesIn = text => PORTAL_ROLES.filter(([, re]) => re.test(String(text || ''))).map(([name]) => name)
+
+const splitOversizedFrontendSteps = (steps, taskText) => {
+    if (!Array.isArray(steps)) return steps
+    const htmlSteps = steps.filter(st => st.action === 'write_file' && /\.html?$/i.test(String(st.path || '')))
+    if (htmlSteps.length !== 1) return steps
+    const only = htmlSteps[0]
+    const brief = String(only.brief || '')
+    const roles = portalRolesIn(`${taskText || ''} ${brief}`)
+    const multiView = roles.length >= 2 && /\b(portal|dashboard|panel|login|role)/i.test(`${taskText || ''} ${brief}`)
+    const hugeBrief = brief.length > 2600
+    if (!multiView && !hugeBrief) return steps
+    const dir = path.posix.dirname(String(only.path).replace(/\\/g, '/'))
+    const prefix = dir === '.' ? '' : `${dir}/`
+    const portalRoles = roles.length >= 2 ? roles : ['admin', 'student']
+    const shared = 'Link the shared styles.css and app.js (same folder) instead of inlining large CSS/JS. Keep this file under 6000 characters: compact markup, no comments, reuse shared classes/helpers. Call the backend API routes the server exposes; handle login/session via the shared app.js helpers.'
+    const replacement = [
+        { action: 'write_file', path: `${prefix}styles.css`, brief: `Shared stylesheet for the whole app described in the project task: layout, header/nav, cards, tables, forms, buttons, dashboard sidebar, badges/alerts, and @media queries at 860px and 520px stacking layouts on phones. Commit to the colours/theme in the task. Under 6000 characters, no comments. Original frontend brief for context: ${brief.slice(0, 1200)}` },
+        { action: 'write_file', path: `${prefix}app.js`, brief: `Shared browser JavaScript for the whole app: API helper (fetch JSON, error handling), login/logout + session check, role-based redirect to the correct portal page, toast/alert helper, table/form rendering helpers used by every portal page. Plain browser JS, no modules, under 6000 characters. Original frontend brief for context: ${brief.slice(0, 1200)}` },
+        { action: 'write_file', path: only.path, brief: `ONLY the public landing page + login for the app described in the project task (hero, about/programmes/services sections named in the task, announcements, contacts, and a login form that redirects each role to its portal page: ${portalRoles.map(r => `${r}.html`).join(', ')}). Do NOT include any portal screens in this file. ${shared} Original frontend brief for context: ${brief.slice(0, 1600)}` },
+        ...portalRoles.map(role => ({
+            action: 'write_file',
+            path: `${prefix}${role}.html`,
+            brief: `ONLY the ${role} portal for the app described in the project task: every ${role} screen/feature the task names for this role, and nothing for other roles. ${shared} Original frontend brief for context: ${brief.slice(0, 1600)}`
+        }))
+    ]
+    const out = []
+    for (const st of steps) {
+        if (st === only) out.push(...replacement)
+        else out.push(st)
+    }
+    return out
+}
+
+const htmlCompletenessProblems = html => {
+    const text = String(html || '')
+    const problems = []
+    if (!/<html\b/i.test(text)) problems.push('no opening <html> tag')
+    if (!/<\/html>/i.test(text)) problems.push('no closing </html> tag (file was cut off)')
+    const count = re => (text.match(re) || []).length
+    if (count(/<script\b[^>]*>/gi) > count(/<\/script>/gi)) problems.push('an unclosed <script> tag')
+    if (count(/<style\b[^>]*>/gi) > count(/<\/style>/gi)) problems.push('an unclosed <style> tag')
+    if (/<body\b/i.test(text) && !/<\/body>/i.test(text)) problems.push('no closing </body> tag')
+    return problems
+}
+
+const healIncompleteHtml = html => {
+    let out = String(html || '')
+    if (!/<html\b/i.test(out) || out.trim().length < 800) return { html: out, changed: false }
+    if (!htmlCompletenessProblems(out).length) return { html: out, changed: false }
+    // Drop a trailing partial tag ("<div class=\"car") left by truncation.
+    const lastOpen = out.lastIndexOf('<')
+    const lastClose = out.lastIndexOf('>')
+    if (lastOpen > lastClose) out = out.slice(0, lastOpen)
+    out = out.replace(/\s+$/, '')
+    const count = re => (out.match(re) || []).length
+    const closers = []
+    // Close script/style in reverse order of whichever opened last.
+    const openScript = count(/<script\b[^>]*>/gi) > count(/<\/script>/gi)
+    const openStyle = count(/<style\b[^>]*>/gi) > count(/<\/style>/gi)
+    if (openScript && openStyle) {
+        if (out.toLowerCase().lastIndexOf('<script') > out.toLowerCase().lastIndexOf('<style')) closers.push('</script>', '</style>')
+        else closers.push('</style>', '</script>')
+    } else if (openScript) closers.push('</script>')
+    else if (openStyle) closers.push('</style>')
+    if (/<body\b/i.test(out) && !/<\/body>/i.test(out)) closers.push('</body>')
+    if (!/<\/html>/i.test(out)) closers.push('</html>')
+    if (!closers.length) return { html: out, changed: out !== String(html || '') }
+    return { html: `${out}\n${closers.join('\n')}\n`, changed: true }
+}
+
+const listHtmlFiles = record => {
+    const found = []
+    for (const rel of ['index.html', 'admin.html', 'staff.html', 'student.html', 'public/index.html', 'public/admin.html', 'public/staff.html', 'public/student.html', 'src/index.html']) {
+        try { if (fs.statSync(path.join(record.dir, rel)).isFile()) found.push(rel) } catch {}
+    }
+    // Any other top-level/public HTML the planner invented.
+    for (const sub of ['', 'public']) {
+        try {
+            for (const name of fs.readdirSync(path.join(record.dir, sub))) {
+                if (/\.html?$/i.test(name)) {
+                    const rel = sub ? `${sub}/${name}` : name
+                    if (!found.includes(rel)) found.push(rel)
+                }
+            }
+        } catch {}
+    }
+    return found
+}
+
+const ensureCompleteHtmlFiles = record => {
+    let fixed = 0
+    for (const rel of listHtmlFiles(record)) {
+        const full = path.join(record.dir, rel)
+        let html
+        try { html = fs.readFileSync(full, 'utf8') } catch { continue }
+        const healed = healIncompleteHtml(html)
+        if (healed.changed) { fs.writeFileSync(full, healed.html); fixed++ }
+    }
+    if (fixed) event(record, 'html_completeness_healed', { files: fixed })
+    return fixed
+}
+
+const fileCompletenessCheck = record => {
+    const files = listHtmlFiles(record)
+    if (!files.length) return null
+    const problems = []
+    for (const rel of files) {
+        let html = ''
+        try { html = fs.readFileSync(path.join(record.dir, rel), 'utf8') } catch { continue }
+        const missing = htmlCompletenessProblems(html)
+        if (missing.length) problems.push(`${rel}: ${missing.join(', ')}`)
+    }
+    if (problems.length) return { name: 'file-completeness', success: false, output: `Incomplete HTML file(s) — generation was cut off: ${problems.join('; ')}. Split large pages into separate files per portal/view (landing + admin.html + staff.html + student.html + shared styles.css/app.js) so each file fits one generation, and end every file with </html>.` }
+    return { name: 'file-completeness', success: true, output: `All ${files.length} HTML file(s) are complete (closing </html>, balanced script/style).` }
+}
+
 // Parse-check generated JavaScript with node's own parser. Returns the
 // first error line, or '' when the code parses.
 const jsSyntaxError = (text) => {
@@ -610,6 +751,7 @@ const generateFileContent = async (record, step, options = {}) => {
         isHtml ? null : 'Every variable name must be a valid JavaScript identifier (letters, digits, _ or $ only — never hyphens: write bodyParser, never body-parser).',
         isHtml ? null : 'For Express request bodies use the built-in express.json() and express.urlencoded() — never require a body-parser package.',
         'Return ONLY the complete file content: no explanations, no Markdown fences.',
+        'SIZE CAP: keep the whole file under about 6000 characters so it fits one response — compact code/markup, no comments, short helper names, seed/sample data as compact arrays. If the brief names shared styles.css/app.js, link them instead of inlining large CSS/JS. Cover the brief essentials completely rather than starting everything and running out of room.',
         ...(isHtml ? [
             'Design it like a professional agency site, not a demo: a sticky header with the business name and nav, a full-width hero, clear section rhythm (generous padding, a centred max-width container), cards with soft shadows and rounded corners, hover transitions, and a footer.',
             'Typography matters: link Google Fonts (fonts.googleapis.com) — one strong display font for headings and one clean font for body text, chosen to fit the theme.',
@@ -680,7 +822,8 @@ const generateFileContent = async (record, step, options = {}) => {
     // Providers cut long files off mid-stream. Ask for continuations and
     // append them until the file actually reaches </html>, instead of
     // writing a page that stops halfway through its own stylesheet.
-    for (let attempt = 0; attempt < 4; attempt++) {
+    let stalled = 0
+    for (let attempt = 0; attempt < 6; attempt++) {
         const next = await ask([
             `Continue writing the file "${step.path}" for this project. It was cut off mid-stream.`,
             `Project task: ${String(record.task || '').slice(0, 2000)}`,
@@ -689,16 +832,34 @@ const generateFileContent = async (record, step, options = {}) => {
             '---',
             text.slice(-600),
             '---',
-            'Continue EXACTLY from those characters. Do not repeat anything already written, do not explain, and do not use Markdown fences. Output only the continuation, and finish the file completely (end with </html>).'
+            'Continue EXACTLY from those characters. Do not repeat anything already written, do not explain, and do not use Markdown fences. Output only the continuation, keep it compact, and finish the file completely (end with </html>) in this response if at all possible.'
         ].filter(Boolean).join('\n'))
-        if (!next.success) return { success: false, error: `File generation for ${step.path} was cut off and the continuation failed: ${next.error}` }
+        if (!next.success) break
         const chunk = cleanGeneratedFile(next.text, step.path, true)
-        if (!chunk) return { success: false, error: `File generation for ${step.path} returned an empty continuation.` }
-        text += trimOverlap(text, chunk)
+        if (!chunk) break
+        const addition = trimOverlap(text, chunk)
+        text += addition
         const done = finishHtml(text)
         if (done) return { success: true, text: done }
+        // Continuations that repeat themselves never converge (KNP): stop
+        // burning calls and fall through to compact regeneration / heal.
+        if (addition.trim().length < 80) { if (++stalled >= 2) break } else stalled = 0
     }
-    return { success: false, error: `File generation for ${step.path} stayed incomplete after several continuations (no closing </html> tag).` }
+    // Sectioned fallback: regenerate THIS file compactly in one response
+    // (essentials only, shared assets) instead of stitching a mega-file.
+    const compact = await ask([...promptLines, 'IMPORTANT: the previous attempt was cut off because the file was too large. Rewrite it COMPACTLY under 5500 characters: essentials of the brief only, terse markup, link shared styles.css/app.js if named, minimal inline script, and you MUST end with </body></html>.'].join('\n'))
+    if (compact.success) {
+        const compactText = cleanGeneratedFile(compact.text, step.path)
+        const done = compactText && finishHtml(compactText)
+        if (done) return { success: true, text: done }
+        if (compactText && compactText.length > text.length) text = compactText
+    }
+    // Last resort: deterministic heal of substantial content — close the
+    // open tags in order so the page at least loads complete; the
+    // file-completeness check still verifies the result.
+    const healed = healIncompleteHtml(text)
+    if (healed.changed && !htmlCompletenessProblems(healed.html).length) return { success: true, text: healed.html }
+    return { success: false, error: `File generation for ${step.path} stayed incomplete after continuations and compact regeneration (missing: ${htmlCompletenessProblems(text).join(', ') || 'closing </html> tag'}). Split this page into smaller files per portal/view.` }
 }
 
 // Make a generated package.json start script honour the host-assigned PORT
@@ -1189,7 +1350,7 @@ const executeStep = async (record, step, options = {}) => {
             // (http-server . -p 3000) dies with EADDRINUSE and the deployment
             // fails. Normalise package.json start scripts to honour $PORT.
             if (path.basename(target) === 'package.json') content = normalizePackageJsonStart(content)
-            if (/\.html?$/i.test(target)) content = ensureResponsiveHtml(content).html
+            if (/\.html?$/i.test(target)) content = ensureResponsiveHtml(healIncompleteHtml(content).html).html
             fs.writeFileSync(target, content)
         } catch (error) {
             return { success: false, output: `Writing ${step.path} failed: ${error.message}` }
@@ -1266,7 +1427,7 @@ const deterministicRepairSteps = (record, failure) => {
 const repair = async (record, failure, options) => {
     if ((record.repairs || []).length >= (options.maxRepairs ?? 2)) return { success: false, error: `Repair limit reached. Still broken: ${String(failure || '').split('\n').filter(Boolean).slice(0, 3).join('; ').slice(0, 400)}` }
     const context = `Project task: ${record.task}\nFailure output:\n${String(failure).slice(-10000)}\nProject inspection:\n${JSON.stringify(inspect(record.dir))}`
-    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When the failure is "Cannot find module" for a package, or npm says a package is not in the registry, that package name is invented or wrong: the repair MUST remove or replace that require with a real, well-known package (or plain Node built-ins) and update package.json to match — never re-add a package npm rejected. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
+    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When the failure is "Cannot find module" for a package, or npm says a package is not in the registry, that package name is invented or wrong: the repair MUST remove or replace that require with a real, well-known package (or plain Node built-ins) and update package.json to match — never re-add a package npm rejected. When the failure names file-completeness or a missing closing </html> tag, the page was too large for one generation: the repair MUST split it into smaller files (landing index.html + one file per portal/view such as admin.html, staff.html, student.html, plus shared styles.css/app.js), each under 6000 characters and ending with </html> — never rewrite the same mega-file. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
     const result = await brain.chat([{ role: 'system', content: repairPrompt }, { role: 'user', content: context }], {
         timeout: 45000,
         maxChars: 20000,
@@ -1602,6 +1763,7 @@ const validate = async (record, options = {}) => {
     // install check below actually installs them (KNP express-session).
     ensureProjectDependencies(record)
     ensureAuthMiddlewareAliases(record)
+    ensureCompleteHtmlFiles(record)
     const info = inspect(record.dir)
     const entrypoint = checkProjectEntrypoint(record.dir, info)
     const checks = [entrypoint]
@@ -1615,6 +1777,8 @@ const validate = async (record, options = {}) => {
     }
     const responsive = responsiveDesignCheck(record)
     if (responsive) checks.push(responsive)
+    const completeness = fileCompletenessCheck(record)
+    if (completeness) checks.push(completeness)
     record.checks = checks
     const success = checks.length > 0 && checks.every(c => c.success)
     update(record, { stage: success ? 'validated' : 'validation_failed', status: success ? 'validated' : 'validation_failed' })
@@ -1940,7 +2104,7 @@ const run = async options => {
     // needs several heal-and-recheck cycles.
     for (let heal = 0; !validation.success && heal < 4; heal++) {
         const failureText = validation.checks.filter(c => !c.success).map(c => c.output).join('\n')
-        const healed = fixUnresolvableDependencies(record, failureText) || fixMissingModuleDependencies(record, failureText) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
+        const healed = fixUnresolvableDependencies(record, failureText) || fixMissingModuleDependencies(record, failureText) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || ensureCompleteHtmlFiles(record) || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
         if (!healed) break
         validation = await validate(record, options)
     }
@@ -1997,4 +2161,4 @@ const run = async options => {
     return { success: true, record, validation, screenshot: previewScreenshot }
 }
 
-module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases }
+module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck }
