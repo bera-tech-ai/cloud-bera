@@ -62,7 +62,7 @@ test('executeStep writes HTML that already passes the responsive check', async (
 test('ensureEntrypointFile is a no-op when the start target exists or is not node', async () => {
     const ok = tmpProject({
         'package.json': JSON.stringify({ scripts: { start: 'node server.js' } }),
-        'server.js': 'console.log(1)'
+        'server.js': "const http=require('http');http.createServer((q,r)=>r.end('ok')).listen(process.env.PORT||3000,'0.0.0.0',()=>console.log('up'))" + '// pad\n'.repeat(80)
     })
     assert.equal(await agentOs.ensureEntrypointFile(ok), null)
     const statik = tmpProject({
@@ -249,4 +249,64 @@ test('validate replay: KNP shape with truncated mega-page passes all checks', as
     assert.equal(byName['file-completeness'], true)
     assert.equal(byName.boot, true)
     assert.ok(fs.readFileSync(path.join(record.dir, 'public/index.html'), 'utf8').trimEnd().endsWith('</html>'))
+})
+
+test('entrypoint contract detects the KNP stub and heals listen variants', () => {
+    const problems = agentOs.entrypointContractProblems('exports.test = true;\n')
+    assert.ok(problems.some(p => p.includes('stub')))
+    assert.ok(problems.some(p => p.includes('no listen')))
+    // App defined but listen missing: append the contract listen call.
+    const noListen = "const express=require('express');const app=express();app.get('/',(q,r)=>r.send('hi'));" + 'x'.repeat(400)
+    const healed = agentOs.healListenContract(noListen)
+    assert.equal(healed.changed, true)
+    assert.match(healed.source, /app\.listen\(__beraPort, '0\.0\.0\.0'/)
+    assert.match(healed.source, /process\.env\.PORT/)
+    assert.deepEqual(agentOs.entrypointContractProblems(healed.source), [])
+    // Hardcoded port: rewritten to honour the host-assigned PORT.
+    const hardcoded = "const http=require('http');http.createServer((q,r)=>r.end('ok')).listen(3000);console.log('up')" + 'y'.repeat(400)
+    assert.match(agentOs.healListenContract(hardcoded).source, /listen\(process\.env\.PORT \|\| 3000\)/)
+    // Healthy entrypoint: no problems, no change.
+    const healthy = "const http=require('http');http.createServer((q,r)=>r.end('ok')).listen(process.env.PORT||3000,'0.0.0.0',()=>console.log('up'))" + 'z'.repeat(400)
+    assert.deepEqual(agentOs.entrypointContractProblems(healthy), [])
+    assert.equal(agentOs.healListenContract(healthy).changed, false)
+})
+
+test('ensureEntrypointContract replaces a stub server.js with a booting fallback', async () => {
+    const record = tmpProject({
+        'package.json': JSON.stringify({ name: 'knp', scripts: { start: 'node server.js' }, dependencies: {} }),
+        'server.js': 'exports.test = true;\n',
+        'public/index.html': '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>KNP</title><style>@media (max-width:860px){body{margin:0}}@media (max-width:520px){body{margin:0}}</style></head><body><main>Kitale National Polytechnic Portal</main></body></html>'
+    })
+    assert.equal(agentOs.ensureEntrypointContract(record), 1)
+    const source = fs.readFileSync(path.join(record.dir, 'server.js'), 'utf8')
+    assert.deepEqual(agentOs.entrypointContractProblems(source), [])
+    assert.equal(agentOs.ensureEntrypointContract(record), 0)
+    const boot = await agentOs.bootCheck(record, 'server.js', {})
+    assert.equal(boot.success, true, boot.output)
+})
+
+test('validate replay: KNP stub entrypoint passes all checks including boot', async () => {
+    const record = tmpProject({
+        'package.json': JSON.stringify({ name: 'knp', scripts: { start: 'node server.js' }, dependencies: {} }),
+        'server.js': 'exports.test = true;\n',
+        'public/index.html': '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>KNP</title><style>@media (max-width:860px){body{margin:0}}@media (max-width:520px){body{margin:0}}</style></head><body><main>Admin Staff Student portals</main></body></html>',
+        'public/admin.html': '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Admin</title><style>@media (max-width:860px){body{margin:0}}@media (max-width:520px){body{margin:0}}</style></head><body><main>Admin portal</main></body></html>'
+    })
+    const result = await agentOs.validate(record, {})
+    assert.equal(result.success, true, JSON.stringify(result.checks, null, 2))
+    assert.equal(Object.fromEntries(result.checks.map(c => [c.name, c.success])).boot, true)
+})
+
+test('boot check names the broken entrypoint contract on silent exit', async () => {
+    const record = tmpProject({
+        'package.json': JSON.stringify({ name: 'x', scripts: { start: 'node server.js' } }),
+        // Substantial delegating file: contract guard leaves it alone,
+        // so boot still fails — but now with the exact reason named.
+        'server.js': "const app = require('./app'); module.exports = app; " + '// pad\n'.repeat(80),
+        'app.js': 'module.exports = {}'
+    })
+    const boot = await agentOs.bootCheck(record, 'server.js', {})
+    assert.equal(boot.success, false)
+    assert.match(boot.output, /exited during boot \(code 0\) without listening/)
+    assert.match(boot.output, /Entrypoint contract broken in server\.js: no listen\(\) call/)
 })

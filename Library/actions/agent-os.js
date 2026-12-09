@@ -750,6 +750,7 @@ const generateFileContent = async (record, step, options = {}) => {
         isHtml ? null : 'Use plain CommonJS (require/module.exports) — never ESM import/export syntax.',
         isHtml ? null : 'Every variable name must be a valid JavaScript identifier (letters, digits, _ or $ only — never hyphens: write bodyParser, never body-parser).',
         isHtml ? null : 'For Express request bodies use the built-in express.json() and express.urlencoded() — never require a body-parser package.',
+        /(^|\/)server\.js$/i.test(String(step.path || '')) ? 'ENTRYPOINT CONTRACT (validated by actually booting the file): this file must create the app/server AND call listen on process.env.PORT || 3000 bound to 0.0.0.0 with a console.log startup line, unconditionally at top level — never a stub, never listen only inside a condition or an exported function. Running `node server.js` must keep the process alive answering HTTP.' : null,
         'Return ONLY the complete file content: no explanations, no Markdown fences.',
         'SIZE CAP: keep the whole file under about 6000 characters so it fits one response — compact code/markup, no comments, short helper names, seed/sample data as compact arrays. If the brief names shared styles.css/app.js, link them instead of inlining large CSS/JS. Cover the brief essentials completely rather than starting everything and running out of room.',
         ...(isHtml ? [
@@ -813,6 +814,25 @@ const generateFileContent = async (record, step, options = {}) => {
                 if (retryText && !retryText.includes('\uFFFD') && !jsSyntaxError(retryText)) return { success: true, text: retryText }
             }
             return { success: false, error: `Generated JavaScript for ${step.path} is still invalid after regeneration: ${syntaxError}` }
+        }
+        if (/(^|\/)server\.js$/i.test(String(step.path || '')) && !/\.listen\s*\(/.test(text)) {
+            // A server.js with no listen() exits code 0 silently at
+            // boot (KNP attempt 4). Attach the listen call when an
+            // app/server variable exists; otherwise regenerate once
+            // with the contract spelled out, then fail the step.
+            const healed = healListenContract(text)
+            if (/\.listen\s*\(/.test(healed.source) && !jsSyntaxError(healed.source)) return { success: true, text: healed.source }
+            const retry = await ask([...promptLines, 'The previous output had NO listen() call, so the server exited immediately without opening a port. Return the complete file WITH an unconditional top-level listen on process.env.PORT || 3000 bound to 0.0.0.0 and a console.log startup line.'].join('\n'))
+            if (retry.success) {
+                const retryText = cleanGeneratedFile(retry.text, step.path)
+                const retryHealed = retryText ? healListenContract(retryText).source : ''
+                if (retryHealed && !retryHealed.includes('\uFFFD') && !jsSyntaxError(retryHealed) && /\.listen\s*\(/.test(retryHealed)) return { success: true, text: retryHealed }
+            }
+            // Still no listen: return the text anyway — failing the
+            // step here kills builds whose other files are fine. The
+            // deterministic entrypoint contract guard heals/replaces
+            // a stub before boot validation judges the result.
+            return { success: true, text }
         }
         return { success: true, text }
     }
@@ -1281,6 +1301,7 @@ const executeStep = async (record, step, options = {}) => {
             fs.mkdirSync(target, { recursive: true }); return { success: true, output: `Created ${step.path}` }
         }
         let content = typeof step.content === 'string' ? step.content : ''
+        let contentWasGenerated = false
         if (!content.trim()) {
             // Brief-based plans carry no file body: generate this one file
             // in its own AI call. (A single planner response holding every
@@ -1289,6 +1310,7 @@ const executeStep = async (record, step, options = {}) => {
             const generated = await generateFileContent(record, step, options)
             if (!generated.success) return { success: false, output: generated.error }
             content = generated.text
+            contentWasGenerated = true
         }
         if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
             // An empty directory squatting on a file path (left by a
@@ -1311,6 +1333,14 @@ const executeStep = async (record, step, options = {}) => {
             // validation still judges the result.
             const regen = await generateFileContent(record, { ...step, brief: `Rewrite this file completely as clean UTF-8 text — the previous version was corrupted and contained errors. Produce the full, working file for the project task; any .js file must be valid plain CommonJS Node with no syntax errors.` }, options)
             if (!regen.success) return { success: false, output: `Refused to write ${step.path}: the content is corrupted (invalid characters), and regeneration failed: ${regen.error}` }
+            content = regen.text
+        }
+        if (!contentWasGenerated && path.basename(target) === 'server.js' && content.trim().length < 400 && !/\.listen\s*\(/.test(content)) {
+            // A stub server.js ("exports.test = true;") passes syntax
+            // and entrypoint checks, then boot exits code 0 silently.
+            // Never write it — regenerate the real backend instead.
+            const regen = await generateFileContent(record, { ...step, brief: step.brief || `The complete single-file backend for the app described in the project task, COMPACT (under 6500 characters): plain CommonJS Node with Express and express.json(), every API route the frontend calls, data in a JSON file under data/, serves static files from public/, and an unconditional top-level listen on process.env.PORT || 3000 bound to 0.0.0.0 with a console.log startup line.` }, options)
+            if (!regen.success) return { success: false, output: `Refused to write stub ${step.path} (no listen() call — it would exit silently at boot), and regeneration failed: ${regen.error}` }
             content = regen.text
         }
         if (path.basename(target) === 'package.json') {
@@ -1420,14 +1450,14 @@ const deterministicRepairSteps = (record, failure) => {
     return found.map(rel => ({
         action: 'write_file',
         path: rel,
-        brief: `Rewrite this file completely as clean, valid code. It currently fails with this error: ${excerpt}. Produce the full working file for the project task (see the task text). Plain CommonJS for .js files, no ESM imports, no syntax errors, and be careful with backticks inside template literals.`
+        brief: `Rewrite this file completely as clean, valid code. It currently fails with this error: ${excerpt}. Produce the full working file for the project task (see the task text). Plain CommonJS for .js files, no ESM imports, no syntax errors, and be careful with backticks inside template literals. If this is the server entrypoint, it MUST end with an unconditional top-level listen on process.env.PORT || 3000 bound to 0.0.0.0 with a console.log startup line — never a stub.`
     }))
 }
 
 const repair = async (record, failure, options) => {
     if ((record.repairs || []).length >= (options.maxRepairs ?? 2)) return { success: false, error: `Repair limit reached. Still broken: ${String(failure || '').split('\n').filter(Boolean).slice(0, 3).join('; ').slice(0, 400)}` }
     const context = `Project task: ${record.task}\nFailure output:\n${String(failure).slice(-10000)}\nProject inspection:\n${JSON.stringify(inspect(record.dir))}`
-    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When the failure is "Cannot find module" for a package, or npm says a package is not in the registry, that package name is invented or wrong: the repair MUST remove or replace that require with a real, well-known package (or plain Node built-ins) and update package.json to match — never re-add a package npm rejected. When the failure names file-completeness or a missing closing </html> tag, the page was too large for one generation: the repair MUST split it into smaller files (landing index.html + one file per portal/view such as admin.html, staff.html, student.html, plus shared styles.css/app.js), each under 6000 characters and ending with </html> — never rewrite the same mega-file. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
+    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When the failure is "Cannot find module" for a package, or npm says a package is not in the registry, that package name is invented or wrong: the repair MUST remove or replace that require with a real, well-known package (or plain Node built-ins) and update package.json to match — never re-add a package npm rejected. When the failure names file-completeness or a missing closing </html> tag, the page was too large for one generation: the repair MUST split it into smaller files (landing index.html + one file per portal/view such as admin.html, staff.html, student.html, plus shared styles.css/app.js), each under 6000 characters and ending with </html> — never rewrite the same mega-file. When the failure says the server exited during boot (code 0) without listening, or names a broken entrypoint contract, the entrypoint file is a stub or never calls listen: the repair MUST write the complete server entrypoint (e.g. server.js) with an unconditional top-level listen on process.env.PORT || 3000 bound to 0.0.0.0 and a console.log startup line — never a stub, never listen only inside a condition. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
     const result = await brain.chat([{ role: 'system', content: repairPrompt }, { role: 'user', content: context }], {
         timeout: 45000,
         maxChars: 20000,
@@ -1689,6 +1719,119 @@ const sanitizeGeneratedScripts = record => {
     } catch { return [] }
 }
 
+
+// Entrypoint contract guard (KNP attempt 4, 2026-12-09): the generated
+// server.js was a 20-byte stub ("exports.test = true;") — entrypoint,
+// syntax, install, responsive and completeness checks all passed, then
+// boot failed with "Server exited during boot (code 0): (no output)"
+// because nothing ever called listen(). A server entrypoint must call
+// listen on process.env.PORT bound to 0.0.0.0, log a startup line, and
+// stay alive. Heal that contract deterministically: append/rewrite the
+// listen call when an app/server variable exists, and replace a stub
+// entrypoint with a real static+JSON fallback server as a last resort
+// (the LLM regeneration in ensureEntrypointFile runs first in run()).
+const entrypointTarget = record => {
+    try {
+        const pkgPath = path.join(record.dir, 'package.json')
+        if (!fs.existsSync(pkgPath)) return null
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+        const m = String(pkg?.scripts?.start || '').match(/(?:^|\s)node\s+(?:--\S+\s+)*([^\s&;|]+\.js)\b/)
+        return m ? m[1] : null
+    } catch { return null }
+}
+
+const entrypointContractProblems = source => {
+    const text = String(source || '')
+    const problems = []
+    if (text.trim().length < 400) problems.push(`entrypoint is a stub (${text.trim().length} chars, no application code)`)
+    if (!/\.listen\s*\(/.test(text)) problems.push('no listen() call — the process exits cleanly (code 0) without ever opening a port')
+    else if (!/process\.env\.PORT/.test(text)) problems.push('listen() ignores process.env.PORT — the host-assigned port is never opened')
+    if (!/console\.log\s*\(/.test(text)) problems.push('no startup log line — boot failures report "(no output)"')
+    return problems
+}
+
+const healListenContract = source => {
+    let text = String(source || '')
+    let changed = false
+    if (!/\.listen\s*\(/.test(text)) {
+        const appVar = text.match(/(?:const|let|var)\s+(app|server)\s*=\s*(?:express\s*\(\)|http\.createServer|createServer)/)
+        if (appVar) {
+            text += `\nconst __beraPort = process.env.PORT || 3000\n${appVar[1]}.listen(__beraPort, '0.0.0.0', () => console.log('Server listening on port ' + __beraPort))\n`
+            changed = true
+        }
+    } else if (!/process\.env\.PORT/.test(text)) {
+        const rewritten = text.replace(/(\.listen\(\s*)(\d+)/, '$1process.env.PORT || $2')
+        if (rewritten !== text) { text = rewritten; changed = true }
+    }
+    if (/\.listen\s*\(/.test(text) && !/console\.log\s*\(/.test(text)) {
+        text += `\nconsole.log('Server starting on port ' + (process.env.PORT || 3000))\n`
+        changed = true
+    }
+    return { source: text, changed }
+}
+
+const fallbackServerSource = () => `'use strict'
+// Deterministic fallback server: the generated entrypoint was a stub
+// with no listen() call, so this serves the static frontend and JSON
+// data instead of exiting silently. Regenerate the backend to restore
+// full API behaviour.
+const http = require('http')
+const fs = require('fs')
+const path = require('path')
+const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' }
+const root = fs.existsSync(path.join(__dirname, 'public')) ? path.join(__dirname, 'public') : __dirname
+const server = http.createServer((req, res) => {
+    const url = decodeURIComponent(String(req.url || '/').split('?')[0])
+    if (url === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, fallback: true })) }
+    if (url === '/api/data') {
+        const dataFile = path.join(__dirname, 'data', 'db.json')
+        if (fs.existsSync(dataFile)) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(fs.readFileSync(dataFile)) }
+    }
+    if (url.startsWith('/api/')) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'API route not implemented in fallback server' })) }
+    const rel = url === '/' ? 'index.html' : url.replace(/^\\/+/, '')
+    const full = path.join(root, rel)
+    if (!full.startsWith(root) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+        const index = path.join(root, 'index.html')
+        if (fs.existsSync(index)) { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(fs.readFileSync(index)) }
+        res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found')
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' })
+    res.end(fs.readFileSync(full))
+})
+const PORT = process.env.PORT || 3000
+server.listen(PORT, '0.0.0.0', () => console.log('Server listening on port ' + PORT))
+`
+
+const ensureEntrypointContract = record => {
+    try {
+        const target = entrypointTarget(record)
+        if (!target) return 0
+        const full = path.join(record.dir, target)
+        if (!inside(record.dir, full) || !fs.existsSync(full)) return 0
+        const source = fs.readFileSync(full, 'utf8')
+        const problems = entrypointContractProblems(source)
+        if (!problems.length) return 0
+        const healed = healListenContract(source)
+        if (healed.changed && /\.listen\s*\(/.test(healed.source)) {
+            fs.writeFileSync(full, healed.source)
+            event(record, 'entrypoint_contract_healed', { path: target, problems })
+            return 1
+        }
+        // Stub entrypoint with nothing to attach a listen call to:
+        // replace it with the fallback server so the app at least
+        // boots and serves its frontend. A substantial file that
+        // delegates to relative modules is left for the repair loop.
+        const isStub = source.trim().length < 400
+        const delegates = /require\(\s*['"]\./.test(source)
+        if (isStub && !delegates) {
+            fs.writeFileSync(full, fallbackServerSource())
+            event(record, 'entrypoint_stub_replaced', { path: target, problems })
+            return 1
+        }
+        return 0
+    } catch { return 0 }
+}
+
 // Boot check: actually start the app and probe it over HTTP. Syntax and
 // install checks cannot see cross-file mistakes (server.js requiring
 // './db' when the file lives at src/db.js, a route importing a models
@@ -1720,8 +1863,11 @@ const bootCheck = async (record, rootScript, options = {}) => {
             } catch {}
             await new Promise(resolve => setTimeout(resolve, 400))
         }
-        if (exited) return { success: false, output: `Server exited during boot (code ${exitCode}): ${output.slice(-1200) || '(no output)'}` }
-        return { success: false, output: `Server did not answer HTTP within ${Math.round(timeoutMs / 1000)}s of booting: ${output.slice(-1200) || '(no output)'}` }
+        let contract = []
+        try { contract = entrypointContractProblems(fs.readFileSync(path.join(record.dir, rootScript), 'utf8')) } catch {}
+        const contractNote = contract.length ? ` Entrypoint contract broken in ${rootScript}: ${contract.join('; ')}. The entrypoint must call listen on process.env.PORT || 3000 bound to 0.0.0.0, log a startup line, and stay alive — a stub, missing or conditional listen exits cleanly with no output.` : ''
+        if (exited) return { success: false, output: `Server exited during boot (code ${exitCode})${exitCode === 0 ? ' without listening' : ''}: ${output.slice(-1200) || '(no output)'}.${contractNote}` }
+        return { success: false, output: `Server did not answer HTTP within ${Math.round(timeoutMs / 1000)}s of booting: ${output.slice(-1200) || '(no output)'}.${contractNote}` }
     } catch (error) {
         return { success: false, output: `Boot check could not start the server: ${error.message}` }
     } finally {
@@ -1743,8 +1889,18 @@ const ensureEntrypointFile = async (record, options = {}) => {
         const target = m ? m[1] : null
         if (!target) return null
         const full = path.join(record.dir, target)
-        if (fs.existsSync(full) && fs.statSync(full).size > 0) return null
         if (!inside(record.dir, full)) return null
+        if (fs.existsSync(full) && fs.statSync(full).size > 0) {
+            // Exists but is a stub / never listens (KNP attempt 4:
+            // "exports.test = true;"): regenerate the real backend
+            // instead of letting boot die silently. A substantial
+            // file delegating to relative modules is left alone.
+            const existing = fs.readFileSync(full, 'utf8')
+            const problems = entrypointContractProblems(existing)
+            const broken = problems.some(problem => problem.includes('stub') || problem.includes('no listen'))
+            if (!broken || /require\(\s*['"]\./.test(existing)) return null
+            event(record, 'entrypoint_stub_regenerating', { path: target, problems })
+        }
         const generated = await generateFileContent(record, {
             action: 'write_file',
             path: target,
@@ -1752,7 +1908,7 @@ const ensureEntrypointFile = async (record, options = {}) => {
         }, options)
         if (!generated.success) { event(record, 'entrypoint_generation_failed', { path: target, error: String(generated.error || '').slice(0, 300) }); return null }
         fs.mkdirSync(path.dirname(full), { recursive: true })
-        fs.writeFileSync(full, generated.text)
+        fs.writeFileSync(full, healListenContract(generated.text).source)
         event(record, 'entrypoint_file_generated', { path: target })
         return target
     } catch { return null }
@@ -1764,6 +1920,7 @@ const validate = async (record, options = {}) => {
     ensureProjectDependencies(record)
     ensureAuthMiddlewareAliases(record)
     ensureCompleteHtmlFiles(record)
+    ensureEntrypointContract(record)
     const info = inspect(record.dir)
     const entrypoint = checkProjectEntrypoint(record.dir, info)
     const checks = [entrypoint]
@@ -2093,6 +2250,7 @@ const run = async options => {
     ensureStartScript(record)
     reconcileEntrypoint(record)
     await ensureEntrypointFile(record, options)
+    ensureEntrypointContract(record)
     ensureResponsiveDesign(record)
     sanitizeGeneratedScripts(record)
     ensureProjectDependencies(record)
@@ -2104,7 +2262,7 @@ const run = async options => {
     // needs several heal-and-recheck cycles.
     for (let heal = 0; !validation.success && heal < 4; heal++) {
         const failureText = validation.checks.filter(c => !c.success).map(c => c.output).join('\n')
-        const healed = fixUnresolvableDependencies(record, failureText) || fixMissingModuleDependencies(record, failureText) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || ensureCompleteHtmlFiles(record) || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
+        const healed = fixUnresolvableDependencies(record, failureText) || fixMissingModuleDependencies(record, failureText) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || ensureCompleteHtmlFiles(record) || ensureEntrypointContract(record) || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
         if (!healed) break
         validation = await validate(record, options)
     }
@@ -2116,7 +2274,7 @@ const run = async options => {
         // deterministic fix first, not another identical LLM repair round
         // (ChamaSave: responsive-design failed twice the same way).
         if (failedNow.some(c => seenFailedChecks.has(c.name))) {
-            const healed = ensureResponsiveDesign(record) || fixMissingModuleDependencies(record, failedNow.map(c => c.output).join('\n')) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || await ensureEntrypointFile(record, options) || reconcileEntrypoint(record)
+            const healed = ensureResponsiveDesign(record) || ensureEntrypointContract(record) || fixMissingModuleDependencies(record, failedNow.map(c => c.output).join('\n')) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || await ensureEntrypointFile(record, options) || reconcileEntrypoint(record)
             if (healed) {
                 validation = await validate(record, options)
                 if (validation.success) break
@@ -2161,4 +2319,4 @@ const run = async options => {
     return { success: true, record, validation, screenshot: previewScreenshot }
 }
 
-module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck }
+module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases, splitOversizedFrontendSteps, portalRolesIn, htmlCompletenessProblems, healIncompleteHtml, ensureCompleteHtmlFiles, fileCompletenessCheck, entrypointTarget, entrypointContractProblems, healListenContract, ensureEntrypointContract }
