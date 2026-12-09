@@ -69,22 +69,25 @@ const _sanitizeIdentity = (text) => {
 
   // ── Xcasper AI provider chain ────────────────────────────────────────────────
 const xcasper = require('./xcasper')
+const brain = require('./brain')
 
 const _messagesForXcasper = (messages) => (Array.isArray(messages) ? messages : [
     { role: 'user', content: String(messages || '') }
 ]).map(m => ({ role: m.role || 'user', content: String(m.content || '') }))
 
-const callAI = async (messages, timeoutMs, agentMode = false) => {
-    const result = await xcasper.chat(_messagesForXcasper(messages), {
+const callAI = async (messages, timeoutMs, agentMode = false, opts = {}) => {
+    const result = await brain.chat(_messagesForXcasper(messages), {
         timeout: Math.min(timeoutMs || 30000, 60000),
-        maxChars: agentMode ? 14000 : 12000
+        maxChars: agentMode ? 14000 : 12000,
+        kind: opts.kind || (agentMode ? 'hard' : 'chat'),
+        sensitive: Boolean(opts.sensitive)
     })
     return result.success ? _sanitizeIdentity(result.text) : null
 }
 
 // Compatibility wrappers retained for modules that import these names.
 const callOverchat = async (userText, systemPrompt, timeoutMs) => {
-    const r = await xcasper.chat([
+    const r = await brain.chat([
         { role: 'system', content: systemPrompt || '' },
         { role: 'user', content: String(userText || '') }
     ], { timeout: timeoutMs || 25000 })
@@ -381,7 +384,7 @@ const TRANSCRIBE_MODEL = 'whisper-large-v3-turbo'
 const TRANSCRIBE_MAX_BYTES = Math.floor(6.5 * 1024 * 1024)
 const TRANSCRIBE_TIMEOUT_MS = 60000
 
-const transcribeAudio = async (buffer, options = {}) => {
+const transcribeViaCasper = async (buffer, options = {}) => {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
         return { success: false, error: 'No audio was supplied to transcribe.' }
     }
@@ -426,6 +429,19 @@ const transcribeAudio = async (buffer, options = {}) => {
     } finally {
         clearTimeout(timer)
     }
+}
+
+// Voice notes: Groq Whisper free tier first, Casper Whisper fallback —
+// same return shape either way, honest error if both fail.
+const transcribeAudio = async (buffer, options = {}) => {
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+        return { success: false, error: 'No audio was supplied to transcribe.' }
+    }
+    if (buffer.length <= TRANSCRIBE_MAX_BYTES) {
+        const free = await brain.transcribe(buffer, options)
+        if (free.success) return free
+    }
+    return transcribeViaCasper(buffer, options)
 }
 
 // ── Code validation & auto-fix ───────────────────────────────────────────────
@@ -3739,7 +3755,7 @@ const generateAdvancedReply = async (text, chat, conn, m, opts = {}) => {
 
     for (let loop = 0; loop < loopCap; loop++) {
         let aiReply
-        try { aiReply = await callAI(messages, 60000, true) } catch {}
+        try { aiReply = await callAI(messages, 60000, true, { sensitive: Boolean(memStr) }) } catch {}
         // Record last AI call for .debug command
         try {
             const _dSender = m?.sender?.replace(/:[0-9]+@/, '@') || chat
@@ -3906,7 +3922,7 @@ const generateSimpleReply = async (text, chat, languagePreference = 'en', opts =
           ...getHistory(chat).slice(-8)
       ]
     try {
-        const reply = await callAI(messages, 20000)
+        const reply = await callAI(messages, 20000, false, { sensitive: Boolean(memStr) })
         if (reply?.length > 1) {
             pushHistory(chat, 'assistant', reply)
             return { success: true, reply }

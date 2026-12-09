@@ -29,10 +29,25 @@ const VISION_UNAVAILABLE_MESSAGE =
 
 const qwenEnabled = () => process.env.BERA_VISION_QWEN !== '0'
 
+// Free-model vision (Gemini native → Groq Qwen) runs first when keys exist;
+// Casper Qwen remains the fallback. BERA_VISION_QWEN=0 still disables the
+// Casper Qwen leg exactly as before.
+const freeVision = async (buffer, question, mime) => {
+    try {
+        const brain = require('./brain')
+        const r = await brain.vision(buffer, question, mime)
+        if (r.success) return r
+        if (r.error) console.error('[VISION] Free providers failed:', r.error)
+    } catch (e) {
+        console.error('[VISION] Free providers failed:', e.message)
+    }
+    return null
+}
+
 const visionStatus = () => ({
     available: qwenEnabled(),
     checkedAt: VISION_CHECKED_AT,
-    provider: 'xcasper qwen (/api/ai/qwen, qwen/qwen3.8-27b)',
+    provider: 'gemini/groq free vision, fallback xcasper qwen (/api/ai/qwen, qwen/qwen3.8-27b)',
     message: qwenEnabled() ? 'Vision is available via Casper Qwen.' : VISION_UNAVAILABLE_MESSAGE
 })
 
@@ -61,6 +76,9 @@ const analyzeImageFromBuffer = async (buffer, question = 'Describe this image in
     if (!buffer || !Buffer.isBuffer(buffer)) return { success: false, error: 'No image supplied.' }
     if (buffer.length > MAX_IMAGE_BYTES) return { success: false, error: 'Image is too large to analyse (over 8 MB).' }
 
+    const free = await freeVision(buffer, question, 'image/jpeg')
+    if (free) return free
+
     if (qwenEnabled()) {
         try {
             const result = await qwenVision(buffer, question)
@@ -83,7 +101,8 @@ const analyzeImageFromUrl = async (imageUrl, question = 'Describe this image in 
     if (!imageUrl) return { success: false, error: 'No image URL supplied.' }
     // Kill switch on and no legacy force-enable: don't download what we
     // would not analyse anyway.
-    if (!qwenEnabled() && process.env.BERA_VISION_FORCE_ENABLE !== '1') {
+    if (!qwenEnabled() && process.env.BERA_VISION_FORCE_ENABLE !== '1'
+        && !process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) {
         return { success: false, error: VISION_UNAVAILABLE_MESSAGE }
     }
     // Qwen takes base64, not URLs (the URL-based endpoint is the dead one),
@@ -98,6 +117,8 @@ const analyzeImageFromUrl = async (imageUrl, question = 'Describe this image in 
         })
         const buffer = Buffer.from(res.data)
         const mime = String(res.headers?.['content-type'] || 'image/jpeg').split(';')[0].trim()
+        const free = await freeVision(buffer, question, mime.startsWith('image/') ? mime : 'image/jpeg')
+        if (free) return free
         if (qwenEnabled()) {
             const result = await qwenVision(buffer, question, mime.startsWith('image/') ? mime : 'image/jpeg')
             if (result.success) return result

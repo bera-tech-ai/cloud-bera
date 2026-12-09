@@ -3,13 +3,13 @@
 // Trained on 433 real WhatsApp messages from 4 different chats
 
 const axios = require('axios')
-const xcasper = require('./xcasper')
+const brain = require('./brain')
 const config = require('../../Config')
 const { _sanitizeIdentity } = require('../lib/bera')
 
-// Xcasper is the sole conversational provider for ChatBera.
+// Free-model brain (Gemini/Groq) with the Casper chain as fallback.
 const _overchat = async (q, timeoutMs = 18000) => {
-    const r = await xcasper.chat([{ role: 'user', content: q }], { timeout: timeoutMs })
+    const r = await brain.chat([{ role: 'user', content: q }], { timeout: timeoutMs })
     return r.success ? _sanitizeIdentity(r.text) : null
 }
 

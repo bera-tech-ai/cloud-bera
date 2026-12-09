@@ -7,7 +7,7 @@ const { spawn, execFile } = require('child_process')
 const { promisify } = require('util')
 const { jsonrepair } = require('jsonrepair')
 const { getUserWorkspace } = require('../lib/workspace')
-const xcasper = require('./xcasper')
+const brain = require('./brain')
 const github = require('./github')
 const { takeScreenshot } = require('./browser')
 
@@ -298,7 +298,7 @@ const parsePlannerJson = (raw, repairMalformed = false) => {
 const makePlan = async (record, task, options = {}) => {
     const prompt = `You are the planning layer of Bera AI. Create a safe, executable software-project plan.\nReturn JSON only with this shape: {"summary":"...","steps":[{"action":"write_file","path":"relative path","brief":"detailed description of exactly what the file must contain","command":"...","reason":"..."}]}. The action value shown is an example, not a literal for every step.\nRules: each action must be exactly one of write_file, mkdir, install, build, test, shell; never put a list, pipe, or path in action. Put every relative path only in path. All application files must be relative to the project directory below; do not create an extra project/project_root wrapper folder. Use conventional paths such as src/ only beneath that root. Create a real runnable app, not placeholder text. For write_file steps, never include file content or contentBase64; instead give a detailed, self-contained brief describing exactly what that file must contain (every section, with the real names, prices and text to use) — each file is generated separately from its brief. Prefer few files: for a website, one complete root index.html with inline CSS and JS is best. Write real content for every section the task asks for (real names, real prices, real text) — never placeholder, lorem ipsum, or "add your own content" text, and never copy the task/request text into the page. A website must include a root index.html or a package.json with a working start/build script and its application entrypoint. Every website brief must also carry a design direction: the colour palette and theme treatment from the task (commit to it — e.g. neon means a dark site with glowing accents), Google Fonts pairing, which sections get photos (the file generator has a verified photo library — say 'use library photos for the hero and gallery'), and a mobile-first responsive layout that stacks on phones. Stack contract for ANY server app or system: the plan MUST include a package.json at the project ROOT whose start script runs a server entrypoint file that is ALSO at the project ROOT (server.js) — never put the only entrypoint inside src/. SINGLE-FILE BACKEND RULE: put ALL backend code in that one root server.js — every route, middleware, helper and the data access live in that file; store data in a JSON file under data/ (or in memory). Never split the backend into src/, routes/, models/, controllers/ or middleware/ files, and never require a relative path that is not a file the plan itself creates at exactly that path — multi-file backends generated file-by-file disagree about paths and crash on boot (Cannot find module). Static frontend files (public/*.html/css/js) may be separate. Use ONLY plain Node.js (built-in http or Express) with static HTML/CSS/JS; never use Vue, React, Angular, Svelte, TypeScript, .vue/.jsx/.tsx files, SQL schema files, bundlers, or any build/compilation step — the app is deployed exactly as written. Never invent deployment tools or commands (no surf, vercel, netlify, or firebase CLIs). Dependency versions: only use real, well-known versions (express ^4.19.2, dotenv ^16.4.5, cors ^2.8.5); never invent a version number — if unsure, use "*" as the version. Only list dependencies the code actually imports, and only packages that really exist on npm (express, dotenv, cors, morgan, bcrypt, jsonwebtoken and similar well-known ones); never invent package names. In briefs for Express servers, specify the built-in express.json() middleware for request bodies — never a body-parser package. All .js files use CommonJS (require/module.exports) — never ESM import/export syntax. Do not plan test files or a test script unless the task explicitly asks for tests. Do not use secrets or delete files; prefer write_file for source changes; use shell only for one standalone npm/pnpm/yarn install/add or build/test command, never chain commands or use node, python, or git. Do not create Git repositories, run git init/add/commit/push, configure remotes, or deploy; Bera handles its local checkpoint after validation and requires separate approval for GitHub/deployment.\nProject directory: ${record.dir}\nExisting inspection: ${JSON.stringify(inspect(record.dir))}\nTask: ${String(task || record.task).slice(0, 12000)}`
     await notifyProgress(options, { phase: 'planning' })
-    const result = await xcasper.chat([{ role: 'system', content: prompt }, { role: 'user', content: String(task || record.task) }], {
+    const result = await brain.chat([{ role: 'system', content: prompt }, { role: 'user', content: String(task || record.task) }], {
         timeout: 45000,
         maxChars: 24000,
         onProviderProgress: progress => notifyProgress(options, { phase: 'ai_provider', ...progress })
@@ -307,7 +307,7 @@ const makePlan = async (record, task, options = {}) => {
     let parsed = parsePlannerJson(result.text)
     if (!parsed.success) {
         await notifyProgress(options, { phase: 'planner_json_recovery' })
-        const recovery = await xcasper.chat([
+        const recovery = await brain.chat([
             { role: 'system', content: 'Repair the malformed planner response into exactly one valid JSON object. Each steps[].action must be exactly one of write_file, mkdir, install, build, test, or shell; choose one value, never copy an alternatives list into the field. Use separate path, brief, and command fields. Preserve the original plan and every value; do not invent or omit steps. Return JSON only, with all strings correctly escaped, no comments, no trailing commas, and no Markdown fences.' },
             { role: 'user', content: `Original project task: ${String(task || record.task).slice(0, 4000)}\nMalformed planner response:\n${String(result.text || '').slice(-18000)}` }
         ], {
@@ -323,7 +323,7 @@ const makePlan = async (record, task, options = {}) => {
         }
         if (!parsed.success) {
             await notifyProgress(options, { phase: 'planner_json_regeneration' })
-            const regeneration = await xcasper.chat([
+            const regeneration = await brain.chat([
                 { role: 'system', content: `${prompt}\nThe previous response could not be parsed. Discard it and create a fresh plan from scratch. Return one compact, valid JSON object only, with no Markdown or explanations. Include only the steps needed to complete the task.` },
                 { role: 'user', content: `Generate a fresh valid plan for this task. Previous local JSON repair error: ${parsed.error.message}\nTask: ${String(task || record.task).slice(0, 4000)}\nCurrent project inspection: ${JSON.stringify(inspect(record.dir))}` }
             ], {
@@ -343,7 +343,7 @@ const makePlan = async (record, task, options = {}) => {
     // malformed JSON gets before giving up.
     if (parsed.success && (!Array.isArray(parsed.value?.steps) || !parsed.value.steps.length)) {
         await notifyProgress(options, { phase: 'planner_empty_regeneration' })
-        const regeneration = await xcasper.chat([
+        const regeneration = await brain.chat([
             { role: 'system', content: `${prompt}\nThe previous plan contained no steps at all. Create a fresh plan with concrete steps: for a website, at minimum one write_file step for a complete root index.html (with a detailed brief carrying the real content). Return one compact, valid JSON object only.` },
             { role: 'user', content: `Generate a fresh plan with real steps for this task: ${String(task || record.task).slice(0, 4000)}\nCurrent project inspection: ${JSON.stringify(inspect(record.dir))}` }
         ], {
@@ -506,7 +506,7 @@ const jsSyntaxError = (text) => {
 const generateFileContent = async (record, step, options = {}) => {
     const brief = String(step.brief || step.reason || '').trim()
     const isHtml = /\.html?$/i.test(String(step.path || ''))
-    const ask = prompt => xcasper.chat([{ role: 'user', content: prompt }], {
+    const ask = prompt => brain.chat([{ role: 'user', content: prompt }], {
         timeout: 90000,
         providerTimeout: 90000,
         maxChars: 8000,
@@ -969,7 +969,7 @@ const repair = async (record, failure, options) => {
     if ((record.repairs || []).length >= (options.maxRepairs ?? 2)) return { success: false, error: 'Repair limit reached.' }
     const context = `Project task: ${record.task}\nFailure output:\n${String(failure).slice(-10000)}\nProject inspection:\n${JSON.stringify(inspect(record.dir))}`
     const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
-    const result = await xcasper.chat([{ role: 'system', content: repairPrompt }, { role: 'user', content: context }], {
+    const result = await brain.chat([{ role: 'system', content: repairPrompt }, { role: 'user', content: context }], {
         timeout: 45000,
         maxChars: 20000,
         onProviderProgress: progress => notifyProgress(options, { phase: 'repair_provider', ...progress })
@@ -978,7 +978,7 @@ const repair = async (record, failure, options) => {
     let parsed = parsePlannerJson(result.text)
     if (!parsed.success) {
         await notifyProgress(options, { phase: 'repair_json_recovery' })
-        const recovery = await xcasper.chat([
+        const recovery = await brain.chat([
             { role: 'system', content: 'Convert the malformed repair-planner response into exactly one valid JSON object with a non-empty steps array. Preserve the proposed repair steps and values. Each steps[].action must be exactly one of write_file, mkdir, build, test, or install. Do not invent additional work, add explanations, or use Markdown fences. Return JSON only.' },
             { role: 'user', content: `Repair context:\n${context}\nMalformed repair response:\n${String(result.text || '').slice(-18000)}` }
         ], {
@@ -998,7 +998,7 @@ const repair = async (record, failure, options) => {
     }
     if (!parsed.success) {
         await notifyProgress(options, { phase: 'repair_json_regeneration' })
-        const regeneration = await xcasper.chat([
+        const regeneration = await brain.chat([
             { role: 'system', content: `${repairPrompt}\nThe previous repair response could not be parsed. Discard it and generate a fresh repair plan from the current failure and project inspection. Return one compact valid JSON object only.` },
             { role: 'user', content: `${context}\nPrevious repair JSON error: ${parsed.error.message}` }
         ], {
@@ -1469,7 +1469,7 @@ const reviseProject = async (record, options = {}) => {
         '\nReturn ONLY a JSON object, no explanations: {"summary": "short description of the change", "edits": [{"file": "index.html", "find": "exact text copied from the file above", "replace": "the new text"}]}',
         'Rules: "find" must be copied EXACTLY from the content above, character for character, and must appear exactly once in that file. Keep every edit as small as possible — change only what was asked, never rewrite unrelated content. To add new content, set "find" to a short unique anchor next to where it belongs and "replace" to the anchor plus the new content (or the new content plus the anchor). Use the file paths exactly as shown; do not invent files.'
     ].join('\n')
-    const result = await xcasper.chat([{ role: 'user', content: prompt }], {
+    const result = await brain.chat([{ role: 'user', content: prompt }], {
         timeout: 90000,
         providerTimeout: 90000,
         maxChars: 16000,

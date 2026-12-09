@@ -59,6 +59,7 @@ const EXECUTOR_OWNER_ACTIONS = new Set([
 
 // ── Xcasper AI provider chain ────────────────────────────────────────────────
 const xcasper = require('./xcasper')
+const brain = require('./brain')
 const { webSearch } = require('./web-search')
 // gt* provider helpers used by the planner actions below (crypto_price,
 // weather_gt, gt_* …). Previously never imported — every one of those
@@ -77,7 +78,7 @@ const callAI = async (systemPrompt, userMsg, timeoutMs) => {
     const messages = []
     if (systemPrompt) messages.push({ role: 'system', content: String(systemPrompt) })
     messages.push({ role: 'user', content: String(userMsg || '') })
-    const result = await xcasper.chat(messages, { timeout: timeoutMs || 25000, maxChars: 14000 })
+    const result = await brain.chat(messages, { timeout: timeoutMs || 25000, maxChars: 14000, kind: 'coding' })
     return result.success
         ? { success: true, text: result.text, model: result.model }
         : { success: false, error: result.error }

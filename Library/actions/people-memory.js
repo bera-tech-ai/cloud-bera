@@ -152,7 +152,7 @@ const learnFromMessage = async ({ jid, altJid, text, callAI, stripTrigger = fals
     if (/^(agent|bera)\b/i.test(clean)) return { learned: 0 }
     if (!store()) return { learned: 0 }
 
-    const ai = callAI || (async (messages) => require('./beraai').callAI(messages, 15000))
+    const ai = callAI || (async (messages) => require('./beraai').callAI(messages, 15000, false, { sensitive: true }))
     const existing = getFacts(jid, altJid).map(f => f.fact)
     let raw
     try {
