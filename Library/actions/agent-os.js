@@ -726,12 +726,12 @@ const sanitizeDependencyVersions = pkg => {
 const fixUnresolvableDependencies = (record, failureText) => {
     const text = String(failureText || '')
     // ETARGET: the package exists, the version does not → relax to "*".
-    const versionMisses = [...text.matchAll(/No matching version found for ([^@\s]+)@/g)].map(match => match[1])
+    const versionMisses = [...text.matchAll(/No matching version found for ((?:@[^/\s]+\/)?[^@\s]+)@/g)].map(match => match[1])
     // E404: the package does not exist on npm at all (invented names like
     // "minimalistic-serverless-php-sdk-lambda") → "*" cannot help; the only
     // heal is removing it. If the code truly imports it, the app could not
     // run anyway — the package does not exist in the world.
-    const missing = [...text.matchAll(/'([^'@\s]+)@[^']*' is not in this registry/g)].map(match => match[1])
+    const missing = [...text.matchAll(/'((?:@[^/'\s]+\/)?[^'@\s]+)@[^']*' is not in this registry/g)].map(match => match[1])
     if ((!versionMisses.length && !missing.length) || !record?.dir) return 0
     const pkgPath = path.join(record.dir, 'package.json')
     if (!fs.existsSync(pkgPath)) return 0
@@ -748,9 +748,220 @@ const fixUnresolvableDependencies = (record, failureText) => {
     }
     if (fixed) {
         fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2))
+        // Remember packages npm proved do not exist so the dependency
+        // guard below never re-adds them and loops install→E404→boot.
+        // The repair loop then has to remove/replace the require itself.
+        record._rejectedPackages = [...new Set([...(record._rejectedPackages || []), ...missing])]
         event(record, 'unresolvable_dependency_fixed', { versionMisses, missing })
     }
     return fixed
+}
+
+// Deterministic dependency guard (Kitale National Polytechnic Portal,
+// 2026-12-09: server.js required 'express-session', package.json never
+// declared it, install installed only declared deps, boot died with
+// "Cannot find module 'express-session'" and LLM repair could not fix
+// it). Generated code routinely requires packages the planner forgot to
+// declare. Scan the project's own JS for bare require/import specifiers,
+// compare with package.json + Node builtins, and declare the missing
+// ones BEFORE install/boot — no repair rounds spent rediscovering it.
+const NODE_BUILTINS = new Set(require('module').builtinModules.flatMap(name => {
+    const bare = name.replace(/^node:/, '')
+    return [bare, bare.split('/')[0]]
+}))
+const KNOWN_GOOD_VERSIONS = {
+    express: '^4.19.2', 'express-session': '^1.18.0', 'cookie-parser': '^1.4.6',
+    'body-parser': '^1.20.2', cors: '^2.8.5', dotenv: '^16.4.5', morgan: '^1.10.0',
+    helmet: '^7.1.0', compression: '^1.7.4', 'method-override': '^3.0.0',
+    'express-rate-limit': '^7.4.0', 'express-validator': '^7.1.0', ejs: '^3.1.10',
+    'express-ejs-layouts': '^2.5.1', bcryptjs: '^2.4.3', bcrypt: '^5.1.1',
+    jsonwebtoken: '^9.0.2', passport: '^0.7.0', 'passport-local': '^1.0.0',
+    'connect-flash': '^0.1.1', multer: '^1.4.5-lts.1', nodemailer: '^6.9.14',
+    'socket.io': '^4.7.5', ws: '^8.17.1', axios: '^1.7.2', 'node-fetch': '^2.7.0',
+    uuid: '^9.0.1', nanoid: '^3.3.7', chalk: '^4.1.2', lowdb: '^1.0.0',
+    lodash: '^4.17.21', dayjs: '^1.11.12', moment: '^2.30.1', joi: '^17.13.3',
+    zod: '^3.23.8', pg: '^8.12.0', mysql2: '^3.10.0', serve: '^14.2.4',
+    pdfkit: '^0.15.0', exceljs: '^4.4.0', 'csv-parser': '^3.0.0', qrcode: '^1.5.4'
+}
+const packageNameFromSpecifier = spec => {
+    const name = String(spec || '').trim()
+    if (!name || name.startsWith('.') || name.startsWith('/') || name.startsWith('node:')) return null
+    const parts = name.split('/')
+    const pkgName = name.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+    if (!/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(pkgName)) return null
+    if (NODE_BUILTINS.has(pkgName)) return null
+    return pkgName
+}
+// Strip // and /* */ comments (string-aware) so a package named only in
+// a comment is never added as a dependency.
+const stripJsComments = source => {
+    let out = ''
+    let quote = null
+    for (let i = 0; i < source.length; i++) {
+        const ch = source[i]
+        const next = source[i + 1]
+        if (quote) {
+            out += ch
+            if (ch === '\\') { out += next || ''; i++ }
+            else if (ch === quote) quote = null
+            continue
+        }
+        if (ch === "'" || ch === '"' || ch === '`') { quote = ch; out += ch; continue }
+        if (ch === '/' && next === '/') { while (i < source.length && source[i] !== '\n') i++; out += '\n'; continue }
+        if (ch === '/' && next === '*') { i += 2; while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i++; i++; out += ' '; continue }
+        out += ch
+    }
+    return out
+}
+const extractRequiredPackages = source => {
+    const clean = stripJsComments(String(source || ''))
+    const found = new Set()
+    const patterns = [
+        /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+        /\bimport\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g,
+        /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+        /\bexport\s+[^'"]*?\s+from\s+['"]([^'"]+)['"]/g
+    ]
+    for (const pattern of patterns) {
+        for (const match of clean.matchAll(pattern)) {
+            const pkgName = packageNameFromSpecifier(match[1])
+            if (pkgName) found.add(pkgName)
+        }
+    }
+    return [...found]
+}
+const scanProjectPackages = dir => {
+    const found = new Set()
+    let files = 0
+    const walk = (current, depth) => {
+        if (depth > 4 || files >= 200) return
+        let entries = []
+        try { entries = fs.readdirSync(current, { withFileTypes: true }) } catch { return }
+        for (const entry of entries) {
+            // public/ is browser code; node_modules is not the project's.
+            if (['node_modules', '.git', 'public', '.bera-revisions'].includes(entry.name)) continue
+            const full = path.join(current, entry.name)
+            if (entry.isDirectory()) { walk(full, depth + 1); continue }
+            if (!/\.(?:js|cjs|mjs)$/i.test(entry.name)) continue
+            try {
+                if (fs.statSync(full).size > 512000) continue
+                files++
+                for (const pkgName of extractRequiredPackages(fs.readFileSync(full, 'utf8'))) found.add(pkgName)
+            } catch {}
+        }
+    }
+    if (dir) walk(dir, 0)
+    return [...found].sort()
+}
+const findMissingDependencies = record => {
+    try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(record.dir, 'package.json'), 'utf8'))
+        const declared = new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})])
+        const rejected = new Set(record._rejectedPackages || [])
+        return scanProjectPackages(record.dir).filter(name => !declared.has(name) && !rejected.has(name))
+    } catch { return [] }
+}
+// Declare every package the code requires but package.json forgot (plus
+// any names a boot failure proved missing). Known packages get a pinned
+// known-good range (several popular ones went ESM-only in later majors,
+// which would crash a CommonJS server); anything else gets "*", which
+// npm resolves to the latest stable. Returns the names added.
+const ensureProjectDependencies = (record, extraNames = []) => {
+    try {
+        if (!record?.dir) return []
+        const pkgPath = path.join(record.dir, 'package.json')
+        if (!fs.existsSync(pkgPath)) return []
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+        const declared = new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})])
+        const rejected = new Set(record._rejectedPackages || [])
+        const wanted = [...new Set([
+            ...scanProjectPackages(record.dir),
+            ...extraNames.map(packageNameFromSpecifier).filter(Boolean)
+        ])].filter(name => !declared.has(name) && !rejected.has(name)).sort()
+        if (!wanted.length) return []
+        pkg.dependencies = pkg.dependencies || {}
+        for (const name of wanted) pkg.dependencies[name] = KNOWN_GOOD_VERSIONS[name] || '*'
+        fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2))
+        event(record, 'missing_dependencies_declared', { added: wanted })
+        return wanted
+    } catch { return [] }
+}
+// Boot-failure heal: "Cannot find module 'express-session'" names the
+// exact package — declare it so the next install+boot succeeds, instead
+// of spending an LLM repair round on a one-line manifest fix. Relative
+// specifiers ('./db') are cross-file mistakes, not packages: left for
+// the repair loop. Names npm already proved nonexistent stay rejected.
+const fixMissingModuleDependencies = (record, failureText) => {
+    const names = [...String(failureText || '').matchAll(/Cannot find module '([^']+)'/g)]
+        .map(match => packageNameFromSpecifier(match[1])).filter(Boolean)
+    if (!names.length) return 0
+    return ensureProjectDependencies(record, names).length
+}
+
+// Deterministic auth-middleware alias guard (same KNP build, next layer
+// down: once express-session was declared, boot died with "ReferenceError:
+// isAdmin is not defined" — the generated server defined requireAuth /
+// requireRole(role) but its routes used isAdmin, isStaff, isStudent,
+// isAdminOrStaff… which were never defined). Scan route registrations
+// for undefined role-guard identifiers and inject real session-role
+// middleware for them before boot, instead of burning repair rounds
+// one ReferenceError at a time.
+const ROLE_SYNONYMS = { administrator: 'admin', lecturer: 'staff', teacher: 'staff', pupil: 'student' }
+const KNOWN_ROLES = new Set(['admin', 'staff', 'student', 'finance', 'registrar', 'hod', 'user'])
+const rolesFromGuardName = name => {
+    const stripped = String(name).replace(/^(?:is|require|ensure|check|auth)/, '')
+    if (!stripped || /^(?:Authenticated|Auth|LoggedIn|Login)$/.test(stripped)) return []
+    const parts = stripped.split(/(?:Or|And)/).map(part => part.toLowerCase()).map(part => ROLE_SYNONYMS[part] || part)
+    return parts.length && parts.every(part => KNOWN_ROLES.has(part)) ? parts : null
+}
+const findUndefinedAuthGuards = source => {
+    const clean = stripJsComments(String(source || ''))
+    const used = new Set()
+    for (const match of clean.matchAll(/\b(?:app|router)\.(?:get|post|put|delete|patch|all|use)\s*\(([^)]*)\)/g)) {
+        for (const ident of match[1].matchAll(/(?:^|,)\s*([A-Za-z_$][\w$]*)\s*(?=,|$)/g)) used.add(ident[1])
+    }
+    return [...used].filter(name => {
+        if (!/^(?:is|require|ensure|check|auth)[A-Z]/.test(name)) return false
+        if (rolesFromGuardName(name) === null) return false
+        const defined = new RegExp(`\\b(?:const|let|var|function|class)\\s+${name}\\b`).test(clean) ||
+            new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}\\s*=`).test(clean)
+        return !defined
+    }).sort()
+}
+const ensureAuthMiddlewareAliases = record => {
+    try {
+        if (!record?.dir) return []
+        const candidates = ['server.js', 'index.js', 'app.js', 'main.js', 'src/server.js', 'src/index.js', 'src/app.js']
+        const injected = []
+        for (const rel of candidates) {
+            const full = path.join(record.dir, rel)
+            if (!fs.existsSync(full)) continue
+            const source = fs.readFileSync(full, 'utf8')
+            const guards = findUndefinedAuthGuards(source)
+            if (!guards.length) continue
+            const block = [
+                '// Role-guard middleware injected by Bera AI: routes referenced',
+                '// these guards but the generated code never defined them.',
+                ...guards.map(name => {
+                    const roles = rolesFromGuardName(name)
+                    const check = roles.length
+                        ? `[${roles.map(role => `'${role}'`).join(', ')}].includes(req.session.user.role)`
+                        : 'true'
+                    return `const ${name} = (req, res, next) => { if (req.session && req.session.user && ${check}) return next(); return res.status(req.session && req.session.user ? 403 : 401).json({ error: 'Access denied. Please log in with the right account.' }); };`
+                }),
+                ''
+            ].join('\n')
+            // Insert before the first route registration so every route
+            // below can use the guards; session middleware is already set
+            // up above the routes in generated servers.
+            const routeAt = source.search(/\b(?:app|router)\.(?:get|post|put|delete|patch|all)\s*\(/)
+            const next = routeAt >= 0 ? source.slice(0, routeAt) + block + source.slice(routeAt) : block + source
+            fs.writeFileSync(full, next)
+            injected.push(...guards)
+        }
+        if (injected.length) event(record, 'auth_middleware_aliases_injected', { guards: injected })
+        return injected
+    } catch { return [] }
 }
 
 // Generated package.json files often arrive with no start script, or a
@@ -986,6 +1197,7 @@ const executeStep = async (record, step, options = {}) => {
         return { success: true, output: `Wrote ${step.path}` }
     }
     if (action === 'install') {
+        ensureProjectDependencies(record)
         const info = inspect(root)
         if (!info.manager) return { success: true, output: 'No package manifest; install skipped.' }
         return installProjectDependencies(info.manager, root, options.timeout || 180000)
@@ -1054,7 +1266,7 @@ const deterministicRepairSteps = (record, failure) => {
 const repair = async (record, failure, options) => {
     if ((record.repairs || []).length >= (options.maxRepairs ?? 2)) return { success: false, error: `Repair limit reached. Still broken: ${String(failure || '').split('\n').filter(Boolean).slice(0, 3).join('; ').slice(0, 400)}` }
     const context = `Project task: ${record.task}\nFailure output:\n${String(failure).slice(-10000)}\nProject inspection:\n${JSON.stringify(inspect(record.dir))}`
-    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
+    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When the failure is "Cannot find module" for a package, or npm says a package is not in the registry, that package name is invented or wrong: the repair MUST remove or replace that require with a real, well-known package (or plain Node built-ins) and update package.json to match — never re-add a package npm rejected. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
     const result = await brain.chat([{ role: 'system', content: repairPrompt }, { role: 'user', content: context }], {
         timeout: 45000,
         maxChars: 20000,
@@ -1215,7 +1427,6 @@ const repair = async (record, failure, options) => {
 // starter template. If the project has a JS entrypoint but no root
 // package.json and no root index.html, synthesise the package.json from the
 // entrypoint's own requires so the app is runnable and deployable as-is.
-const NODE_BUILTINS = new Set(['fs', 'path', 'http', 'https', 'url', 'os', 'crypto', 'util', 'events', 'stream', 'querystring', 'child_process', 'net', 'tls', 'zlib', 'buffer', 'assert'])
 const ensureRootPackageJson = record => {
     try {
         const root = record.dir
@@ -1387,6 +1598,10 @@ const ensureEntrypointFile = async (record, options = {}) => {
 }
 
 const validate = async (record, options = {}) => {
+    // Declare packages the code requires but package.json forgot, so the
+    // install check below actually installs them (KNP express-session).
+    ensureProjectDependencies(record)
+    ensureAuthMiddlewareAliases(record)
     const info = inspect(record.dir)
     const entrypoint = checkProjectEntrypoint(record.dir, info)
     const checks = [entrypoint]
@@ -1716,6 +1931,7 @@ const run = async options => {
     await ensureEntrypointFile(record, options)
     ensureResponsiveDesign(record)
     sanitizeGeneratedScripts(record)
+    ensureProjectDependencies(record)
     await notifyProgress(options, { phase: 'validation' })
     let validation = await validate(record, options)
     // Deterministic dependency heals get their own rounds before any LLM
@@ -1724,7 +1940,7 @@ const run = async options => {
     // needs several heal-and-recheck cycles.
     for (let heal = 0; !validation.success && heal < 4; heal++) {
         const failureText = validation.checks.filter(c => !c.success).map(c => c.output).join('\n')
-        const healed = fixUnresolvableDependencies(record, failureText) || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
+        const healed = fixUnresolvableDependencies(record, failureText) || fixMissingModuleDependencies(record, failureText) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
         if (!healed) break
         validation = await validate(record, options)
     }
@@ -1736,7 +1952,7 @@ const run = async options => {
         // deterministic fix first, not another identical LLM repair round
         // (ChamaSave: responsive-design failed twice the same way).
         if (failedNow.some(c => seenFailedChecks.has(c.name))) {
-            const healed = ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options) || reconcileEntrypoint(record)
+            const healed = ensureResponsiveDesign(record) || fixMissingModuleDependencies(record, failedNow.map(c => c.output).join('\n')) || ensureProjectDependencies(record).length || ensureAuthMiddlewareAliases(record).length || await ensureEntrypointFile(record, options) || reconcileEntrypoint(record)
             if (healed) {
                 validation = await validate(record, options)
                 if (validation.success) break
@@ -1781,4 +1997,4 @@ const run = async options => {
     return { success: true, record, validation, screenshot: previewScreenshot }
 }
 
-module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile }
+module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile, extractRequiredPackages, scanProjectPackages, findMissingDependencies, ensureProjectDependencies, fixMissingModuleDependencies, findUndefinedAuthGuards, ensureAuthMiddlewareAliases }
