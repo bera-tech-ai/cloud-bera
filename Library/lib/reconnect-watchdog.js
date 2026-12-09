@@ -83,6 +83,22 @@ const watchdogAction = ({
 // the watchdog must never reconnect blind.
 const probeSocket = (sock, { timeoutMs = 10000 } = {}) => new Promise((resolve) => {
     try {
+        // WhatsApp-layer IQ first: a ws pong only proves the TCP/proxy
+        // path answers. On 2026-12-09 the socket ponged happily while
+        // WhatsApp had stopped fanning messages out to this device
+        // (queued pings flushed only on reconnect). An IQ round-trip
+        // proves the WA session itself is being serviced.
+        if (typeof sock?.query === 'function') {
+            const timeout = new Promise((_, reject) => {
+                const t = setTimeout(() => reject(new Error('probe timeout')), timeoutMs)
+                t.unref?.()
+            })
+            Promise.race([
+                sock.query({ tag: 'iq', attrs: { id: `wdprobe.${Date.now()}`, to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' }, content: [] }),
+                timeout
+            ]).then(() => resolve(true), () => resolve(false))
+            return
+        }
         const ws = sock?.ws
         if (ws && typeof ws.ping === 'function') {
             if (ws.readyState !== 1) return resolve(false)
@@ -93,17 +109,6 @@ const probeSocket = (sock, { timeoutMs = 10000 } = {}) => new Promise((resolve) 
             timer.unref?.()
             ws.once('pong', onPong)
             ws.ping()
-            return
-        }
-        if (typeof sock?.query === 'function') {
-            const timeout = new Promise((_, reject) => {
-                const t = setTimeout(() => reject(new Error('probe timeout')), timeoutMs)
-                t.unref?.()
-            })
-            Promise.race([
-                sock.query({ tag: 'iq', attrs: { id: `wdprobe.${Date.now()}`, to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' }, content: [] }),
-                timeout
-            ]).then(() => resolve(true), () => resolve(false))
             return
         }
         resolve(true)

@@ -31,7 +31,11 @@ const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
 const config = require('../Config')
 
 let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir || './session')
-const logger = pino({ level: 'silent' })
+// Baileys logger: 'silent' hid decrypt failures (Bad MAC / no session),
+// making "online but receiving nothing" undiagnosable (2026-12-09).
+// Default warn so crypto/delivery failures surface; BERA_WA_LOG_LEVEL
+// overrides (silent|error|warn|info|debug).
+const logger = pino({ level: process.env.BERA_WA_LOG_LEVEL || 'warn' })
 
 // Some BeraHost runtimes expose /persistent in configuration but mount it
 // read-only or not at all. Prefer the configured directory, then fall back to
@@ -637,6 +641,22 @@ const startBot = async () => {
             beraLog.divider()
             startReminderLoop(conn)
             startBioLoop(conn)
+            // ── Inbound self-heal ────────────────────────────────────────
+            // After re-pair/restarts WhatsApp sometimes stops fanning the
+            // owner's self-chat messages out to this linked device while
+            // outbound still works (2026-12-09). Announce presence, resync
+            // app state and assert our own PN+LID sessions so the phone
+            // and server refresh device/session state for this device.
+            ;(async () => {
+                try { await conn.sendPresenceUpdate('available') } catch {}
+                try {
+                    const own = [conn.user?.id, conn.user?.lid].filter(Boolean)
+                    if (own.length) await conn.assertSessions(own, false)
+                } catch (e) { console.log(chalk.yellow('[BOT] assertSessions skipped: ' + e.message)) }
+                try {
+                    await conn.resyncAppState(['critical_block', 'critical_unblock_low', 'regular_high', 'regular_low', 'regular'], false)
+                } catch (e) { console.log(chalk.yellow('[BOT] resyncAppState skipped: ' + e.message)) }
+            })()
             // ── Set global._conn so monitor alerts can reach WhatsApp ────────
             global._conn = conn
 
