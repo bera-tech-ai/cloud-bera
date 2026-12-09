@@ -17,9 +17,10 @@ class RegistryCollisionError extends Error {
 
 const handlerLabel = (handler, fallback) => {
     if (!handler) return fallback || 'unknown'
+    if (handler.__source) return handler.__source
     if (handler.importedMeta) return `imported:${handler.importedMeta.sourceFile || handler.importedMeta.name || 'unknown'}`
     if (typeof handler === 'function') return handler.name || fallback || 'function'
-    return handler?.__source || fallback || 'handler'
+    return fallback || 'handler'
 }
 
 const commandNamesOf = (handler) => {
@@ -34,11 +35,22 @@ const commandNamesOf = (handler) => {
 // re-registering the same name (shared aliases) is not a collision.
 // In non-strict mode the first handler wins and every collision is
 // returned in `collisions` so callers can log it loudly.
+//
+// `options.shadowed` makes known duplicate registrations explicit:
+// a map of name -> { winner, shadowed: [labels] } (see
+// shadowed-commands.json). A duplicate that exactly matches a declared
+// winner/shadowed pair is resolved first-wins and reported in
+// `shadowed` instead of `collisions` — behaviour is unchanged (the
+// first handler always won), but startup stays clean and any NEW or
+// changed duplicate still surfaces as a collision (and throws in
+// strict mode), so the declaration cannot silently rot.
 const buildCommandMap = (handlers, options = {}) => {
     const strict = options.strict !== false
+    const declared = options.shadowed || {}
     const map = new Map()
     const owners = new Map() // name -> { handler, label }
     const collisions = []
+    const shadowed = []
     for (const handler of handlers || []) {
         for (const name of commandNamesOf(handler)) {
             const label = handlerLabel(handler, name)
@@ -47,7 +59,12 @@ const buildCommandMap = (handlers, options = {}) => {
                 owners.set(name, { handler, label })
             } else if (owners.get(name).handler !== handler) {
                 const existing = owners.get(name)
-                if (!collisions.some(c => c.name === name && c.owners.includes(label))) {
+                const decl = declared[name]
+                if (decl && decl.winner === existing.label && Array.isArray(decl.shadowed) && decl.shadowed.includes(label)) {
+                    if (!shadowed.some(s => s.name === name && s.shadowed === label)) {
+                        shadowed.push({ name, winner: existing.label, shadowed: label })
+                    }
+                } else if (!collisions.some(c => c.name === name && c.owners.includes(label))) {
                     const entry = collisions.find(c => c.name === name)
                     if (entry) entry.owners.push(label)
                     else collisions.push({ name, owners: [existing.label, label] })
@@ -56,7 +73,7 @@ const buildCommandMap = (handlers, options = {}) => {
         }
     }
     if (strict && collisions.length) throw new RegistryCollisionError(collisions)
-    return { map, collisions }
+    return { map, collisions, shadowed }
 }
 
 // Parse bera-command-collision-aliases.md into

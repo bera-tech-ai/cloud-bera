@@ -59,6 +59,7 @@ const EXECUTOR_OWNER_ACTIONS = new Set([
 
 // ── Xcasper AI provider chain ────────────────────────────────────────────────
 const xcasper = require('./xcasper')
+const brain = require('./brain')
 const { webSearch } = require('./web-search')
 // gt* provider helpers used by the planner actions below (crypto_price,
 // weather_gt, gt_* …). Previously never imported — every one of those
@@ -73,11 +74,11 @@ const {
     gtWattpad
 } = require('./giftedapi')
 
-const callAI = async (systemPrompt, userMsg, timeoutMs) => {
+const callAI = async (systemPrompt, userMsg, timeoutMs, opts = {}) => {
     const messages = []
     if (systemPrompt) messages.push({ role: 'system', content: String(systemPrompt) })
     messages.push({ role: 'user', content: String(userMsg || '') })
-    const result = await xcasper.chat(messages, { timeout: timeoutMs || 25000, maxChars: 14000 })
+    const result = await brain.chat(messages, { timeout: timeoutMs || 25000, maxChars: 14000, kind: opts.kind || 'coding' })
     return result.success
         ? { success: true, text: result.text, model: result.model }
         : { success: false, error: result.error }
@@ -670,7 +671,7 @@ DOCS & TESTING:
 
 SUPERTOOLS 2 — REPLIT-LEVEL AUTONOMOUS:
 - project_lifecycle  → args: { name, type, description, projectDir, sourceDir, private, deploy, environment, approveProduction, autoDeploy, envVars }  ← workspace → build/test → GitHub → BeraHost → screenshot
-- agent_os           → args: { action("run"|"create"|"plan"|"status"|"preview_start"|"preview_stop"|"screenshot"|"checkpoint"|"publish"), projectId, name, task, projectDir, preview, screenshot, allowShell, maxRepairs, deploy, environment, approveProduction, envVars }  ← persistent project session → AI plan → safe file changes → install/build/test → automatic repair → checkpoint → preview → optional GitHub/BeraHost publish
+- agent_os           → args: { action("run"|"create"|"plan"|"status"|"preview_start"|"preview_stop"|"screenshot"|"checkpoint"|"publish"|"drop_database"), projectId, name, task, projectDir, preview, screenshot, allowShell, maxRepairs, deploy, environment, approveProduction, envVars }  ← persistent project session → AI plan → safe file changes → install/build/test → automatic repair → checkpoint → preview → optional GitHub/BeraHost publish
 - smart_extract      → args: { url, hint("product"|"job"|"article"|"price") }  ← intelligently extract structured data from any page
 - data_pipeline      → args: { sources: ["url1","url2"], hint, format("json"|"csv"|"tsv"), outputPath }  ← scrape → clean → store → export
 - scaffold_project   → args: { name, stack("express-rest"|"flask"|"next"|"react"), description, port }  ← generate full multi-file project + install + start
@@ -934,7 +935,7 @@ const executeStep = async (step, conn, chat, m, opts = {}) => {
             }
             case 'agent_os': {
                 const ownerAuthorized = trustedBotOwner()
-                if ((args.action === 'publish' || args.publish || args.deploy) && !ownerAuthorized) return ownerDenied()
+                if ((args.action === 'publish' || args.action === 'drop_database' || args.publish || args.deploy) && !ownerAuthorized) return ownerDenied()
                 const agentOs = require('./agent-os')
                 const options = { ...args, userId, ownerAuthorized }
                 if (options.action === 'run' && options.projectId) {
@@ -956,7 +957,7 @@ const executeStep = async (step, conn, chat, m, opts = {}) => {
                             ? '\n⚠️ Deployment screenshot could not be captured.'
                             : ''
                 const summary = r.success
-                    ? `✅ Agent OS ${args.action || 'run'} complete\nProject: ${record.name || args.name || 'project'}\nStage: ${record.stage || 'unknown'}\nStatus: ${record.status || 'unknown'}${record.github?.url ? `\nGitHub: ${record.github.url}` : ''}${deployedUrl ? `\nLive/preview: ${deployedUrl}` : ''}${screenshotNote}`
+                    ? `✅ Agent OS ${args.action || 'run'} complete\nProject: ${record.name || args.name || 'project'}\nStage: ${record.stage || 'unknown'}\nStatus: ${record.status || 'unknown'}${record.github?.url ? `\nGitHub: ${record.github.url}` : ''}${deployedUrl ? `\nLive/preview: ${deployedUrl}` : ''}${agentOs.databaseNote ? agentOs.databaseNote(record) : ''}${screenshotNote}`
                     : `❌ Agent OS failed: ${r.error || r.validation?.checks?.filter(c => !c.success).map(c => c.output).join('\n') || 'unknown error'}`
                 return { success: r.success, output: summary, agent: r, desc }
             }
@@ -1811,8 +1812,25 @@ const sslCheck = async (domain) => {
 }
 
 const codeGen = async (description, language = 'javascript') => {
-    const sys = `You are an expert ${language} developer. Write complete, working, production-ready code. Return ONLY the code with brief comments, no markdown fences, no preamble.`
-    return callAI(sys, `Write ${language} code for: ${description}`)
+    const sys = `You are an expert ${language} developer. Write complete, working, production-ready code in a single code block, then a short explanation (2-4 lines) of how it works. No preamble before the code.`
+    // Conversational code question: 'hard' route (Hydrogen/GPT-OSS-120B,
+    // ~3-7s measured) not Flint :free (~35s/empty, 2026-12-09). Project
+    // builds keep the coding route via the planner/agent-os.
+    const r = await callAI(sys, `Write ${language} code for: ${description}`, 20000, { kind: 'hard' })
+    // Shape contract: callers read .code (Handler) and .text (planner).
+    // Returning only callAI's {text} made the Handler render literal
+    // "undefined" (live bug 2026-12-09) — always provide both, and an
+    // honest error string on failure.
+    if (r.success && r.text) return { success: true, code: r.text, text: r.text, model: r.model }
+    return { success: false, code: '', text: '', error: r.error || 'Code generation failed — the AI providers did not answer. Please try again.' }
+}
+
+// Render a codeGen result for WhatsApp. Never renders "undefined":
+// success shows the code + explanation, failure shows the honest error.
+const formatCodeGenReply = (task, r) => {
+    const body = r?.success ? (r.code || r.text || '') : ''
+    if (body) return '💻 *Code for: ' + task + '*\n\n' + body
+    return '💻 *Code for: ' + task + '*\n\n❌ ' + (r?.error || 'Code generation failed — please try again.')
 }
 
 const envManager = async (action, key, value) => {
@@ -2037,6 +2055,6 @@ module.exports = {
     codeReview, codeExplain, bugFinder, httpRequest, gitStatus,
     usageStats, errorLogAnalyze, scheduleMessage, backupToGithub,
     sqliteQuery, groupAnalyzer,
-    webScrape, dnsCheck, sslCheck, codeGen, envManager, fileSearch, fileDiff,
+    webScrape, dnsCheck, sslCheck, codeGen, formatCodeGenReply, envManager, fileSearch, fileDiff,
     urlCheck, passwordGen, autoCommitCode, jsonTools, pingHost, whoisLookup, ipLookup
 }

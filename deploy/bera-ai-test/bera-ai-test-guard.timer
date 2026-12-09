@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Bera AI test boot guard every 2 minutes
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

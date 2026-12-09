@@ -31,7 +31,11 @@ const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
 const config = require('../Config')
 
 let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir || './session')
-const logger = pino({ level: 'silent' })
+// Baileys logger: 'silent' hid decrypt failures (Bad MAC / no session),
+// making "online but receiving nothing" undiagnosable (2026-12-09).
+// Default warn so crypto/delivery failures surface; BERA_WA_LOG_LEVEL
+// overrides (silent|error|warn|info|debug).
+const logger = pino({ level: process.env.BERA_WA_LOG_LEVEL || 'warn' })
 
 // Some BeraHost runtimes expose /persistent in configuration but mount it
 // read-only or not at all. Prefer the configured directory, then fall back to
@@ -51,6 +55,8 @@ const PHONE_FILE = path.join(SESSION_DIR, '.phone')
 // ── Socket lifecycle tracking — prevents dual-socket crypto conflicts ──────
 let _activeConn    = null
 let _reconnecting  = false
+let _starting      = false
+let _disconnectStreak = 0
 let _bannerShown   = false
 let _sessionLeaseId = null
 let _sessionLeaseTimer = null
@@ -78,20 +84,47 @@ const databaseAuthEnabled = () => /^(1|true|yes)$/i.test(process.env.BERA_DB_AUT
 const databaseLeaseEnabled = () => /^(1|true|yes)$/i.test(process.env.BERA_DB_SESSION_LEASE || '')
 
 const scheduleReconnect = (delayMs = 5000) => {
-    if (_reconnecting) return
+    if (_reconnecting || _starting || _shutdownStarted) return
     _reconnecting = true
     setTimeout(async () => {
         _reconnecting = false
         await closeActiveConn()
-        startBot().catch(e => {
+        runStartBot()
+    }, delayMs)
+}
+
+// Single entry point for (re)starting the socket. _starting stays true
+// until startBot settles so the watchdog cannot launch a second,
+// concurrent startBot (dual sockets = crypto conflicts) while a slow
+// start (DB init, version fetch) is still in flight. A start that
+// hangs outright is worse than a crash: after START_TIMEOUT_MS the
+// process exits and the supervisor (systemd Restart=always / BeraHost)
+// revives it cleanly instead of the bot sitting offline-but-alive.
+const START_TIMEOUT_MS = 150000
+const runStartBot = () => {
+    if (_starting || _shutdownStarted) return
+    _starting = true
+    const hangTimer = setTimeout(() => {
+        console.error(`[FATAL] startBot did not settle within ${START_TIMEOUT_MS / 1000}s — exiting for supervisor restart`)
+        process.exit(1)
+    }, START_TIMEOUT_MS)
+    hangTimer.unref?.()
+    startBot()
+        .catch(e => {
             console.error('[FATAL]', e.message)
             // Never let the retry chain die: a failed start (e.g. the
             // database briefly unreachable during a network hiccup)
             // schedules another attempt instead of leaving the bot
             // offline until a manual restart.
+            _starting = false
+            clearTimeout(hangTimer)
             scheduleReconnect(15000)
+            return
         })
-    }, delayMs)
+        .finally(() => {
+            _starting = false
+            clearTimeout(hangTimer)
+        })
 }
 
 // ── Connection watchdog ─────────────────────────────────────────────────────
@@ -110,7 +143,7 @@ const ensureConnectionWatchdog = () => {
     const { watchdogAction, probeSocket } = require('../Library/lib/reconnect-watchdog')
     _watchdogTimer = setInterval(async () => {
         try {
-            const action = watchdogAction({ isOnline: _isOnline, reconnecting: _reconnecting, shuttingDown: _shutdownStarted, lastActivityAt: _lastConnActivityAt, probeFailures: _probeFailures, lastProbeAt: _lastProbeAt, now: Date.now() })
+            const action = watchdogAction({ isOnline: _isOnline, reconnecting: _reconnecting || _starting, shuttingDown: _shutdownStarted, lastActivityAt: _lastConnActivityAt, probeFailures: _probeFailures, lastProbeAt: _lastProbeAt, now: Date.now() })
             if (action === 'reconnect') {
                 console.warn('[WATCHDOG] Connection is dead or unreachable — forcing a reconnect')
                 _lastConnActivityAt = Date.now()
@@ -575,12 +608,29 @@ const startBot = async () => {
                 return
             }
 
-            beraLog.warn(`Disconnected (code: ${statusCode}) — reconnecting in 5s...`)
-            scheduleReconnect(5000)
+            if (statusCode === 440) {
+                // connectionReplaced: another process/session took over
+                // this linked device. Reconnecting every 5s just fights
+                // it (the repeated-pairing-code loop seen when two
+                // deployments ran the same number). Back off hard and
+                // say so; the DB session lease prevents this when both
+                // deployments share a session id and have it enabled.
+                _disconnectStreak += 1
+                const delayMs = Math.min(300000, 60000 * _disconnectStreak)
+                beraLog.err(`Session replaced by another instance (440) — backing off ${Math.round(delayMs / 1000)}s. Stop the other deployment on this number.`)
+                scheduleReconnect(delayMs)
+                return
+            }
+
+            _disconnectStreak += 1
+            const backoffMs = Math.min(60000, 5000 * 2 ** Math.min(_disconnectStreak - 1, 4))
+            beraLog.warn(`Disconnected (code: ${statusCode}) — reconnecting in ${Math.round(backoffMs / 1000)}s...`)
+            scheduleReconnect(backoffMs)
         }
 
         if (connection === 'open') {
             _isOnline = true
+            _disconnectStreak = 0
             if (fs.existsSync(PHONE_FILE)) fs.unlinkSync(PHONE_FILE)
             if (!global.botReadyAt) global.botReadyAt = Math.floor(Date.now() / 1000)
             const botJid = jidNormalizedUser(conn.user?.id || '')
@@ -591,6 +641,22 @@ const startBot = async () => {
             beraLog.divider()
             startReminderLoop(conn)
             startBioLoop(conn)
+            // ── Inbound self-heal ────────────────────────────────────────
+            // After re-pair/restarts WhatsApp sometimes stops fanning the
+            // owner's self-chat messages out to this linked device while
+            // outbound still works (2026-12-09). Announce presence, resync
+            // app state and assert our own PN+LID sessions so the phone
+            // and server refresh device/session state for this device.
+            ;(async () => {
+                try { await conn.sendPresenceUpdate('available') } catch {}
+                try {
+                    const own = [conn.user?.id, conn.user?.lid].filter(Boolean)
+                    if (own.length) await conn.assertSessions(own, false)
+                } catch (e) { console.log(chalk.yellow('[BOT] assertSessions skipped: ' + e.message)) }
+                try {
+                    await conn.resyncAppState(['critical_block', 'critical_unblock_low', 'regular_high', 'regular_low', 'regular'], false)
+                } catch (e) { console.log(chalk.yellow('[BOT] resyncAppState skipped: ' + e.message)) }
+            })()
             // ── Set global._conn so monitor alerts can reach WhatsApp ────────
             global._conn = conn
 
@@ -685,7 +751,23 @@ const startBot = async () => {
         // messages. See Library/lib/upsert-filter.js for the full why.
         if (type !== 'notify' && type !== 'append') return
         for (const msg of messages) {
-            if (!shouldProcessUpsertMessage(type, msg)) continue
+            // Diagnostic: every inbound upsert is logged with its fate, so
+            // "online but silent" is distinguishable from "nothing arrived"
+            // (self-chat fromMe messages were previously invisible here).
+            const _ageS = msg?.messageTimestamp
+                ? Math.round(Date.now() / 1000 - Number(msg.messageTimestamp?.toNumber ? msg.messageTimestamp.toNumber() : msg.messageTimestamp))
+                : -1
+            const _jidKind = String(msg.key?.remoteJid || '').split('@')[1] || '?'
+            // Preview only the owner's own text (self-chat diagnosis);
+            // other people's message content stays out of the log.
+            const _preview = msg.key?.fromMe
+                ? JSON.stringify(String(msg.message?.conversation || msg.message?.extendedTextMessage?.text || msg.message?.imageMessage?.caption || '').slice(0, 40))
+                : '""'
+            if (!shouldProcessUpsertMessage(type, msg)) {
+                console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
+                continue
+            }
+            console.log(`[INBOUND] type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
             // Auto status view
             if (msg.key?.remoteJid === 'status@broadcast') {
                 if (global.db?.data?.settings?.autoStatusView) {
@@ -786,7 +868,4 @@ http.createServer((req, res) => {
     console.log(chalk.gray(`[BOT] Health server listening on port ${PORT}`))
 })
 
-startBot().catch(e => {
-    console.error('[FATAL]', e.message)
-    setTimeout(startBot, 10000)
-})
+runStartBot()

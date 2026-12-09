@@ -69,22 +69,25 @@ const _sanitizeIdentity = (text) => {
 
   // ── Xcasper AI provider chain ────────────────────────────────────────────────
 const xcasper = require('./xcasper')
+const brain = require('./brain')
 
 const _messagesForXcasper = (messages) => (Array.isArray(messages) ? messages : [
     { role: 'user', content: String(messages || '') }
 ]).map(m => ({ role: m.role || 'user', content: String(m.content || '') }))
 
-const callAI = async (messages, timeoutMs, agentMode = false) => {
-    const result = await xcasper.chat(_messagesForXcasper(messages), {
+const callAI = async (messages, timeoutMs, agentMode = false, opts = {}) => {
+    const result = await brain.chat(_messagesForXcasper(messages), {
         timeout: Math.min(timeoutMs || 30000, 60000),
-        maxChars: agentMode ? 14000 : 12000
+        maxChars: agentMode ? 14000 : 12000,
+        kind: opts.kind || (agentMode ? 'hard' : 'chat'),
+        sensitive: Boolean(opts.sensitive)
     })
     return result.success ? _sanitizeIdentity(result.text) : null
 }
 
 // Compatibility wrappers retained for modules that import these names.
 const callOverchat = async (userText, systemPrompt, timeoutMs) => {
-    const r = await xcasper.chat([
+    const r = await brain.chat([
         { role: 'system', content: systemPrompt || '' },
         { role: 'user', content: String(userText || '') }
     ], { timeout: timeoutMs || 25000 })
@@ -381,7 +384,7 @@ const TRANSCRIBE_MODEL = 'whisper-large-v3-turbo'
 const TRANSCRIBE_MAX_BYTES = Math.floor(6.5 * 1024 * 1024)
 const TRANSCRIBE_TIMEOUT_MS = 60000
 
-const transcribeAudio = async (buffer, options = {}) => {
+const transcribeViaCasper = async (buffer, options = {}) => {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
         return { success: false, error: 'No audio was supplied to transcribe.' }
     }
@@ -426,6 +429,19 @@ const transcribeAudio = async (buffer, options = {}) => {
     } finally {
         clearTimeout(timer)
     }
+}
+
+// Voice notes: Groq Whisper free tier first, Casper Whisper fallback —
+// same return shape either way, honest error if both fail.
+const transcribeAudio = async (buffer, options = {}) => {
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+        return { success: false, error: 'No audio was supplied to transcribe.' }
+    }
+    if (buffer.length <= TRANSCRIBE_MAX_BYTES) {
+        const free = await brain.transcribe(buffer, options)
+        if (free.success) return free
+    }
+    return transcribeViaCasper(buffer, options)
 }
 
 // ── Code validation & auto-fix ───────────────────────────────────────────────
@@ -636,32 +652,43 @@ const preDispatch = async (text, m, conn) => {
         }
     }
 
-    // ── "What do you see" on a quoted / attached image ─────────────────────
-    // The agent loop only receives text, so a quoted image never reaches the
-    // model — it used to deflect to group/workspace talk. Download the image
-    // and OCR it (Tesseract works locally). True vision is down: the Xcasper
-    // provider 401s on its own auth, verified live again 2026-11-24 — so say
-    // so plainly instead of inventing a description.
+    // ── "What do you see" on a quoted / attached / just-sent image ─────────
+    // The agent loop and fast chat only receive text, so an image never
+    // reaches the model through them. Download the actual bytes — quoted
+    // image first, then an image attached to this message (caption), then
+    // the chat's most recent image ("Agent whats this" right after a photo)
+    // — and run true vision: Gemini native → Groq Qwen → Casper Qwen.
+    // OCR is last resort only, labelled as text-reading, never as seeing.
     const imageQuestion = parseImageQuestion(t)
     const quotedImage = m?.quoted && (/image/.test(m.quoted?.mimetype || '') || !!m.quoted?.message?.imageMessage)
     const ownImage = !!m?.message?.imageMessage
-    if (imageQuestion && (quotedImage || ownImage)) {
+    const recentImage = (!quotedImage && !ownImage && imageQuestion)
+        ? require('./vision').getRecentImage(m?.chat)
+        : null
+    if (imageQuestion && (quotedImage || ownImage || recentImage)) {
         try {
             const { downloadMediaMessage } = require('@whiskeysockets/baileys')
-            const target = quotedImage ? m.quoted : m
+            const target = quotedImage ? m.quoted : ownImage ? m : recentImage
             const buf = (target?.key && target?.message)
                 ? await downloadMediaMessage({ key: target.key, message: target.message }, 'buffer', {}).catch(() => null)
                 : await downloadMediaMessage(target, 'buffer', {}).catch(() => null)
             if (!buf) return { success: false, reply: '❌ I could not download that image. Try sending it again.' }
+            const mime = target?.mimetype || target?.message?.imageMessage?.mimetype || 'image/jpeg'
+            const { analyzeImageFromBuffer } = require('./vision')
+            const seen = await analyzeImageFromBuffer(buf, imageQuestion.question, mime)
+            if (seen?.success && seen.result) {
+                return { success: true, reply: `👁️ ${seen.result}` }
+            }
+            console.error('[VISION] All providers failed for image question:', seen?.error || 'unknown')
             const Tesseract = require('tesseract.js')
             const { data: { text } } = await Tesseract.recognize(buf, 'eng', { logger: () => {} })
             const found = String(text || '').trim()
             if (found) {
-                return { success: true, reply: `👁️ *What I can read in this image:*\n\n${found.slice(0, 1500)}\n\n_I can't truly see images — my vision provider is down (its own login fails, checked today). What I did was read the text in the picture. If it has no words in it, describe it yourself and ask me about that._` }
+                return { success: true, reply: `👁️ *What I can read in this image:*\n\n${found.slice(0, 1500)}\n\n_My vision providers all failed just now, so I read the text in the picture instead of truly seeing it. Try asking again in a moment._` }
             }
-            return { success: true, reply: '👁️ I can\'t see this image properly — my vision provider is down (its own login fails, checked today), and there is no readable text in it for me to read instead.\n\nIf it has words in it, try `.ocr` on it. Otherwise describe what is in it and ask me about that.' }
+            return { success: true, reply: '👁️ I couldn\'t analyse that image — every vision provider failed just now, and there is no readable text in it for me to read instead.\n\nTry asking again in a moment, or use `.ocr` if it has words in it.' }
         } catch (e) {
-            return { success: false, reply: `❌ Could not read that image: ${e.message}` }
+            return { success: false, reply: `❌ Could not analyse that image: ${e.message}` }
         }
     }
 
@@ -3721,8 +3748,8 @@ const generateAdvancedReply = async (text, chat, conn, m, opts = {}) => {
         ? '\n\nREPLY LANGUAGE: Use conversational English for user-facing replies unless the user explicitly requests another language. Keep JSON tool-call keys and syntax unchanged.'
         : languagePreference === 'sw'
             ? '\n\nREPLY LANGUAGE: Use natural Swahili for user-facing replies unless the user explicitly requests another language. Keep JSON tool-call keys and syntax unchanged.'
-            : languagePreference === 'sheng'
-                ? '\n\nREPLY LANGUAGE: Use natural Kenyan Sheng with a respectful English/Swahili mix for user-facing replies; avoid overusing slang. Keep JSON tool-call keys and syntax unchanged.'
+            : languagePreference === 'sheng' || languagePreference === 'mixed'
+                ? '\n\nREPLY LANGUAGE: Use a natural mix of English and Kiswahili for user-facing replies. Do not use Sheng slang. Keep JSON tool-call keys and syntax unchanged.'
                 : '\n\nREPLY LANGUAGE: Recognize English, Swahili, Kenyan Sheng, and code-switching. Reply in the language mix of the latest user message, do not force slang, and preserve technical accuracy. Keep JSON tool-call keys and syntax unchanged.'
 
     const messages = [
@@ -3739,7 +3766,7 @@ const generateAdvancedReply = async (text, chat, conn, m, opts = {}) => {
 
     for (let loop = 0; loop < loopCap; loop++) {
         let aiReply
-        try { aiReply = await callAI(messages, 60000, true) } catch {}
+        try { aiReply = await callAI(messages, 60000, true, { sensitive: Boolean(memStr) }) } catch {}
         // Record last AI call for .debug command
         try {
             const _dSender = m?.sender?.replace(/:[0-9]+@/, '@') || chat
@@ -3871,7 +3898,7 @@ const generateSimpleReply = async (text, chat, languagePreference = 'en', opts =
                   ? 'Reply in natural Swahili. If the user uses familiar Sheng expressions, you may preserve them.'
                   : languageMode === 'mixed'
                       ? 'Reply in a natural mix of English and Kiswahili, the way people commonly chat in Kenya — simple everyday words from both languages. Do not use Sheng slang.'
-                      : 'Reply in natural Kenyan Sheng with an easy English/Swahili mix. Keep it respectful and do not overuse slang.'
+                      : 'Reply in a natural mix of English and Kiswahili, the way people commonly chat in Kenya — simple everyday words from both languages. Do not use Sheng slang.'
       // ChatBera calls (opts.chatbera / opts.styleProfile) reply AS Bera
       // (persona facts only — no trained style); every other caller keeps
       // the generic Bera AI persona exactly as before.
@@ -3906,7 +3933,7 @@ const generateSimpleReply = async (text, chat, languagePreference = 'en', opts =
           ...getHistory(chat).slice(-8)
       ]
     try {
-        const reply = await callAI(messages, 20000)
+        const reply = await callAI(messages, opts.timeout || 20000, false, { sensitive: Boolean(memStr), kind: opts.kind })
         if (reply?.length > 1) {
             pushHistory(chat, 'assistant', reply)
             return { success: true, reply }
@@ -3917,6 +3944,32 @@ const generateSimpleReply = async (text, chat, languagePreference = 'en', opts =
     }
 }
 
+// ── Fast conversational reply (no agent loop) ───────────────────────────────
+// Deterministic pre-dispatch actions still run first; everything else is a
+// single everyday-chat (or hard, for code questions) brain call with a
+// small system prompt instead of the 31k-char agent tool prompt.
+const generateFastReply = async (text, chat, conn, m, opts = {}) => {
+    try {
+        if (!m?.fromMe && m?.sender) {
+            require('./people-memory')
+                .learnFromMessage({ jid: m.sender, altJid: m?.key?.remoteJidAlt, text, stripTrigger: true })
+                .catch(() => {})
+        }
+    } catch {}
+    try {
+        const pd = await preDispatch(text, m, conn)
+        if (pd?.reply) {
+            pushHistory(chat, 'user', text)
+            pushHistory(chat, 'assistant', pd.reply)
+            return pd
+        }
+    } catch {}
+    return generateSimpleReply(text, chat, opts.languagePreference || 'auto', {
+        kind: opts.kind || 'chat',
+        timeout: opts.timeout || 20000
+    })
+}
+
 const runShell = runBash
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3925,6 +3978,8 @@ const runShell = runBash
 module.exports = {
     generateAdvancedReply,
     generateSimpleReply,
+    generateFastReply,
+    _preDispatch: preDispatch,
     buildChatBeraSystemPrompt,
     resolveChatBeraProfile,
     pushHistory,

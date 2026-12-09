@@ -46,7 +46,12 @@ const SWAHILI_MARKERS = new Set([
 ])
 const SWAHILI_STRONG = new Set([
     'habari', 'asante', 'tafadhali', 'ndiyo', 'hapana', 'kesho', 'rafiki',
-    'jambo', 'karibu', 'samahani', 'asubuhi', 'jioni', 'kwaheri', 'msaada', 'tutaonana'
+    'jambo', 'karibu', 'samahani', 'asubuhi', 'jioni', 'kwaheri', 'msaada', 'tutaonana',
+    // Everyday request words — "niambie hadithi fupi kuhusu simba na
+    // sungura" must read as Swahili, not fall back to English.
+    'niambie', 'eleza', 'andika', 'hadithi', 'kuhusu', 'nini', 'vipi',
+    'jana', 'lakini', 'tafuta', 'onyesha', 'sema', 'ambie', 'nataka',
+    'naomba', 'wewe', 'mimi', 'yeye', 'sisi', 'watu', 'mtu'
 ])
 
 const detectMessageLanguage = text => {
@@ -85,4 +90,16 @@ const saveLanguagePreference = async (db, sender, language) => {
     return key
 }
 
-module.exports = { LANGUAGE_ALIASES, parseLanguageChange, parseTranslationRequest, saveLanguagePreference, detectMessageLanguage }
+// Reply language for one turn: an explicitly stored preference wins;
+// otherwise mirror THIS message (Swahili in → Swahili out, English in →
+// English out). Sheng input resolves to a natural English/Kiswahili mix —
+// Sheng is never an output language (Bera, 2026-11-26).
+const resolveReplyLanguage = (text, storedPreference) => {
+    const stored = String(storedPreference || '').toLowerCase()
+    if (['en', 'sw', 'auto'].includes(stored)) return stored
+    if (stored === 'sheng' || stored === 'mixed') return 'mixed'
+    const detected = detectMessageLanguage(text)
+    return detected === 'sheng' ? 'mixed' : detected
+}
+
+module.exports = { LANGUAGE_ALIASES, parseLanguageChange, parseTranslationRequest, saveLanguagePreference, detectMessageLanguage, resolveReplyLanguage }

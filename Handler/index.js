@@ -24,18 +24,23 @@ try { require('gifted-btns') } catch {}
 const _seenMsgIds = new Set()
 
 const commandFiles = ['general', 'bera', 'group', 'admin', 'media', 'berahost', 'gifted', 'key', 'pterodactyl', 'tools']
-const handlers = commandFiles.map(f => require(`../Commands/${f}`))
+const handlers = commandFiles.map(f => {
+    const handler = require(`../Commands/${f}`)
+    try { handler.__source = `Commands/${f}.js` } catch {}
+    return handler
+})
 
 const loadPlugins = () => {
     const pluginDir = path.resolve('./Plugins')
     if (!fs.existsSync(pluginDir)) return
-    const files = fs.readdirSync(pluginDir).filter(f => f.endsWith('.js') && f !== 'example.js')
+    const files = fs.readdirSync(pluginDir).filter(f => f.endsWith('.js') && f !== 'example.js').sort()
     for (const file of files) {
         try {
             const plugin = require(path.join(pluginDir, file))
             const isFunc = plugin && typeof plugin === 'function'
             const isObj  = plugin && typeof plugin === 'object' && (plugin.command || plugin.commands || plugin.all || plugin.run)
             if (isFunc || isObj) {
+                try { plugin.__source = `Plugins/${file}` } catch {}
                 handlers.push(plugin)
                 console.log(`[PLUGIN] Loaded: ${file}`)
             } else {
@@ -55,21 +60,31 @@ try {
 } catch (e) { console.error('[monitor] init error:', e.message) }
 
 // Phase 2 (§18): strict registry. buildRegistryMap() throws on a Bera-vs-Bera
-// collision in strict mode. Main still has many pre-existing Bera-vs-Bera
-// collisions (see test/phase2-registry.test.js), so startup keeps the first
-// handler and logs every collision loudly instead of silently replacing it;
-// set BERA_STRICT_REGISTRY=1 to fail startup on any collision.
+// collision in strict mode. The 162 pre-existing duplicate registrations are
+// declared explicitly in Library/lib/shadowed-commands.json (winner +
+// shadowed sources, first handler wins — unchanged behaviour), so startup is
+// clean; any NEW or changed duplicate is not in that declaration and still
+// logs loudly here, and fails startup with BERA_STRICT_REGISTRY=1.
 let registryCollisions = []
+let registryShadowed = []
 const buildCommandMap = () => {
-    const { map, collisions } = buildRegistryMap(handlers, { strict: process.env.BERA_STRICT_REGISTRY === '1' })
+    let declaredShadowed = {}
+    try { declaredShadowed = require('../Library/lib/shadowed-commands.json') } catch {}
+    const { map, collisions, shadowed } = buildRegistryMap(handlers, {
+        strict: process.env.BERA_STRICT_REGISTRY === '1',
+        shadowed: declaredShadowed,
+    })
     registryCollisions = collisions
+    registryShadowed = shadowed
     for (const collision of collisions) {
         console.error(`[registry] COLLISION .${collision.name} claimed by ${collision.owners.join(' vs ')} — first handler wins`)
     }
-    if (collisions.length) console.error(`[registry] ${collisions.length} Bera-vs-Bera collision(s); resolve them or set BERA_STRICT_REGISTRY=1 to fail on them`)
+    if (collisions.length) console.error(`[registry] ${collisions.length} undeclared Bera-vs-Bera collision(s); declare them in Library/lib/shadowed-commands.json or set BERA_STRICT_REGISTRY=1 to fail on them`)
+    console.log(`[registry] ${map.size} commands registered; ${shadowed.length} declared shadowed duplicate(s) resolved first-wins`)
     return map
 }
 const getRegistryCollisions = () => registryCollisions
+const getRegistryShadowed = () => registryShadowed
 
 let commandMap = buildCommandMap()
 try {
@@ -663,12 +678,26 @@ const handleMessage = async (conn, rawMsg) => {
         // Skip any message that arrived before the bot connected (replayed history)
         const msgTime = m.messageTimestamp || rawMsg.messageTimestamp || 0
         const readyAt = global.botReadyAt || 0
-        if (msgTime && readyAt && msgTime < readyAt - 5) return
+        if (msgTime && readyAt && msgTime < readyAt - 5) {
+            // Owner commands/triggers sent while the bot was restarting are
+            // delivered after reconnect with pre-ready timestamps. Dropping
+            // them silently read as "online but dead" (2026-12-09). Let
+            // trigger-like fromMe messages through for 30 minutes; the
+            // duplicate-id check below still prevents double execution.
+            const _t = String(m.text || '').trim()
+            const _triggerLike = /^[.!#\/]/.test(_t) || /^(bera|agent)\b/i.test(_t)
+            const _ageS = Math.floor(Date.now() / 1000) - Number(msgTime)
+            if (!(m.fromMe && _triggerLike && _ageS <= 30 * 60)) {
+                console.log(`[HANDLER] dropped reason=pre-ready fromMe=${!!m.fromMe} age=${_ageS}s text=${JSON.stringify(_t.slice(0, 40))}`)
+                return
+            }
+            console.log(`[HANDLER] pre-ready owner trigger accepted age=${_ageS}s text=${JSON.stringify(_t.slice(0, 40))}`)
+        }
 
         // Skip duplicates (WhatsApp sometimes fires upsert twice for same msg)
         const msgId = rawMsg.key?.id
         if (msgId) {
-            if (_seenMsgIds.has(msgId)) return
+            if (_seenMsgIds.has(msgId)) { console.log(`[HANDLER] dropped reason=duplicate id=${String(msgId).slice(-8)}`); return }
             _seenMsgIds.add(msgId)
             if (_seenMsgIds.size > 500) {
                 const first = _seenMsgIds.values().next().value
@@ -960,6 +989,19 @@ const handleMessage = async (conn, rawMsg) => {
         const noPrefix = global.db?.data?.settings?.noPrefix || false
         const rawText = m.text?.trim() || ''
 
+        // Remember the chat's most recent image so a follow-up question
+        // ("Agent whats this") can see it. Must run before the fromMe guard
+        // below, which drops trigger-less self-chat photos.
+        if (m.message?.imageMessage) {
+            try {
+                require('../Library/actions/vision').rememberRecentImage(m.chat, {
+                    key: m.key,
+                    message: m.message,
+                    mimetype: m.mimetype || m.message.imageMessage.mimetype || 'image/jpeg'
+                })
+            } catch {}
+        }
+
         // ChatBera style learning was removed on 2026-11-26 at Bera's
         // request, together with the training in ChatBera replies (it now
         // answers in plain English / Kiswahili / a natural mix). Bot-sent
@@ -972,7 +1014,10 @@ const handleMessage = async (conn, rawMsg) => {
             const firstWord = rawText.split(/\s+/)[0].toLowerCase()
             const noPrefixHit = noPrefix && commandMap.has(firstWord)
             const isOwnerTrigger = /^(bera|agent)\b/i.test(rawText.trim())
-            if (!rawText.startsWith(prefix) && !noPrefixHit && !isOwnerTrigger) return
+            if (!rawText.startsWith(prefix) && !noPrefixHit && !isOwnerTrigger) {
+                console.log(`[HANDLER] dropped reason=fromMe-guard text=${JSON.stringify(rawText.slice(0, 40))}`)
+                return
+            }
         }
 
         if (!m.text?.trim() && !m.mimetype) return
@@ -1262,7 +1307,7 @@ const handleMessage = async (conn, rawMsg) => {
                 const { detectIntent } = require('../Library/router')
                 // Strip the trigger word ("bera" or "agent") from the start of the text
                 // so "agent kick @user" → detectIntent("kick @user") → 'kick_user' (not 'agent')
-                const _taskText = text.replace(/^\s*(bera|agent)\s+/i, '').trim() || text
+                const _taskText = text.replace(/^\s*(bera|agent)[,:\s]+/i, '').trim() || text
                 const intent = detectIntent(_taskText)
                 // Use the stripped text inside all handlers for accurate parsing
                 text = _taskText
@@ -2511,8 +2556,9 @@ const handleMessage = async (conn, rawMsg) => {
                     const task = cgM ? cgM[1].trim() : text
                     try {
                         await react('💻')
-                        const r = await require('../Library/actions/agent').codeGen(task, 'javascript')
-                        await reply('💻 *Code for: ' + task + '*\n\n' + (r.success ? r.code : r.error))
+                        const agentActions = require('../Library/actions/agent')
+                        const r = await agentActions.codeGen(task, 'javascript')
+                        await reply(agentActions.formatCodeGenReply(task, r))
                     } catch(e) { await reply('❌ ' + e.message) }
                     return
                 }
@@ -4454,30 +4500,42 @@ const handleMessage = async (conn, rawMsg) => {
                     }
                 }
 
-                // ── DEFAULT: route any unhandled "Bera <text>" through the FULL AGENT LOOP ──
-                // This gives the AI access to every tool: cmd (any bot command),
-                // writefile, mkdir, bash, gitclone, gitpush, gitrepo, pm2, etc.
-                // So "Bera ping", "Bera build me a stopwatch", "Bera kick @x" all
-                // get executed instead of just chatted about.
+                // ── DEFAULT: conversational turns take the FAST PATH; the
+                // rest go through the FULL AGENT LOOP (every tool: cmd,
+                // writefile, bash, gitclone, pm2, …) so "Bera build me a
+                // stopwatch", "Bera kick @x" get executed, while "Agent,
+                // niambie hadithi…" answers in seconds on the chat route
+                // instead of ~1 minute in the agent loop (2026-12-09).
                 try {
-                    console.log('[BERA-AGENT] 🤖 Routing to full agent loop:', text.slice(0, 60))
-                    const { generateAdvancedReply } = require('../Library/actions/beraai')
+                    const { generateAdvancedReply, generateFastReply } = require('../Library/actions/beraai')
+                    const { classifyFastPath } = require('../Library/actions/fast-path')
                     conn.sendPresenceUpdate('composing', chat).catch(() => {})
                     react('🤖')
                     const normalizedSender = String(sender || '').replace(/:\d+@/, '@').toLowerCase()
-                    const { normalizeLanguage } = require('../Library/actions/tts')
-                    const languagePreference = normalizeLanguage(global.db?.data?.chatbera?.languagePreferences?.[normalizedSender] || 'en')
                     // Strip the leading "Bera" so the AI sees the real instruction
                     const cleaned = text.replace(/^\s*bera[, :\s]+/i, '').trim() || text
-                    const result = await generateAdvancedReply(cleaned, chat, conn, m, { agentMode: true, MAX_LOOPS: 12, languagePreference })
+                    // Mirror the message language unless a preference was
+                    // explicitly stored (defaulting to English made a
+                    // Swahili story request answer in English).
+                    const { resolveReplyLanguage } = require('../Library/actions/language-routing')
+                    const languagePreference = resolveReplyLanguage(cleaned, global.db?.data?.chatbera?.languagePreferences?.[normalizedSender])
+                    const fast = classifyFastPath(cleaned, intent)
+                    let result
+                    if (fast.fast) {
+                        console.log(`[BERA-AGENT] ⚡ Fast path (intent=${intent}, kind=${fast.kind}, lang=${languagePreference}):`, text.slice(0, 60))
+                        result = await generateFastReply(cleaned, chat, conn, m, { kind: fast.kind, languagePreference })
+                    } else {
+                        console.log('[BERA-AGENT] 🤖 Routing to full agent loop:', text.slice(0, 60))
+                        result = await generateAdvancedReply(cleaned, chat, conn, m, { agentMode: true, MAX_LOOPS: 12, languagePreference })
+                    }
                     if (result && result.success && result.reply) {
                         // Voice mode replaces the text reply when it works
                         // (long replies still arrive as text). skipVoice is
                         // set by preDispatch branches that already sent audio.
-                        const voiced = !result.skipVoice && await sendOptInVoiceReply(conn, m, result.reply, languagePreference)
+                        const voiced = !result.skipVoice && await sendOptInVoiceReply(conn, m, result.reply, languagePreference === 'mixed' ? 'auto' : languagePreference)
                         if (!voiced) await reply(result.reply)
                     } else if (result && result.reply) {
-                        const voiced = !result.skipVoice && await sendOptInVoiceReply(conn, m, result.reply, languagePreference)
+                        const voiced = !result.skipVoice && await sendOptInVoiceReply(conn, m, result.reply, languagePreference === 'mixed' ? 'auto' : languagePreference)
                         if (!voiced) await reply(result.reply)
                     } else {
                         await reply('🤖 (no response)')
@@ -4768,4 +4826,4 @@ const findCommands = (query = '', limit = 20) => {
         commands: matches.slice(0, maxResults).map(({ record }) => record) }
 }
 
-module.exports = { handleMessage, handleGroupEvents, handleReaction, handleAntiDelete, handleAntiEdit, runCommand, findCommands, getRegistryCollisions }
+module.exports = { handleMessage, handleGroupEvents, handleReaction, handleAntiDelete, handleAntiEdit, runCommand, findCommands, getRegistryCollisions, getRegistryShadowed }

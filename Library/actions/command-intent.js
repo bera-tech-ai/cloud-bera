@@ -112,6 +112,12 @@ const parseSayInVoice = (input) => {
 const parseImageQuestion = (input) => {
     const text = stripTrigger(input)
     if (/^(?:what\s+do\s+you\s+see|what\s+can\s+you\s+see)\s*[?.!]*$/i.test(text)) return { question: text }
+    // Bare deictic questions — "whats this", "what is that", "who is this".
+    // Only acted on when an image is actually present (quoted, attached, or
+    // the chat's most recent image), so the broad match is safe.
+    if (/^(?:what(?:'s|s| is| was)?|who(?:'s|s| is)?)\s+(?:this|that|it)\s*[?.!]*$/i.test(text)) return { question: text }
+    if (/^(?:describe|explain|read|analyse|analyze|look at|check)\s+(?:this|that|it)\s*[?.!]*$/i.test(text)) return { question: text }
+    if (/^(?:unaona nini|hii ni nini|hiyo ni nini|eleza (?:hii|hiyo) picha)\s*[?.!]*$/i.test(text)) return { question: text }
     if (/\b(describe|explain|read|tell\s+me\s+about|what(?:'s| is)|what\s+does)\b.{0,30}\b(this|that|the)\s+(image|picture|photo|pic|screenshot)\b/i.test(text)) return { question: text }
     if (/\bwhat(?:'s| is)\s+(in|on)\s+(this|that|the)\s+(image|picture|photo|pic)\b/i.test(text)) return { question: text }
     return null
