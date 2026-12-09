@@ -46,7 +46,7 @@ test('Agent OS repair writes a root entrypoint when the planner returns an actio
                 projectDir: path.join(root, 'workspace', 'repair-user', 'empty-repair'), task: 'Build another small website', maxRepairs: 1
             })
             assert.equal(emptyPlan.success, false)
-            assert.match(emptyPlan.error, /Automatic repair failed: Repair planner returned no actionable steps/)
+            assert.match(emptyPlan.error, /Automatic repair could not fix everything\. Still broken: project-entrypoint/)
             assert.equal(emptyPlan.record.checkpoint, undefined)
             console.log('AGENT_OS_REPAIR_RECOVERY_OK')
         })().catch(error => { console.error(error); process.exitCode = 1 })

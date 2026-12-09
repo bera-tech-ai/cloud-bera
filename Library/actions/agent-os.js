@@ -410,6 +410,33 @@ const makePlan = async (record, task, options = {}) => {
                 : step.content
         }
     })
+    // Deterministic plan guard (ChamaSave Tracker, 2026-12-09: the plan
+    // wrote package.json starting server.js but never wrote server.js, and
+    // the build burned its repairs on that). A server-shaped plan MUST
+    // contain the entrypoint step; inject it here, before any file is
+    // generated, instead of discovering the hole at validation.
+    {
+        const paths = plan.steps.filter(st => st.action === 'write_file').map(st => String(st.path || '').replace(/^\.\//, ''))
+        const hasPackage = paths.includes('package.json')
+        const hasPublicHtml = paths.some(x => x === 'public/index.html')
+        const hasServer = paths.some(x => ['server.js', 'index.js', 'app.js'].includes(x))
+        const hasRootHtml = paths.includes('index.html')
+        if ((hasPackage || hasPublicHtml) && !hasServer && !hasRootHtml) {
+            plan.steps.push({
+                action: 'write_file',
+                path: 'server.js',
+                brief: 'The complete single-file backend for the app described in the project task: plain CommonJS Node (Express if the task implies it, with express.json() for bodies), every API route the frontend calls, data stored in a JSON file under data/ or in memory, serves the static frontend from public/, listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must exist and run standalone with `node server.js`.'
+            })
+            if (!hasPackage) {
+                plan.steps.unshift({
+                    action: 'write_file',
+                    path: 'package.json',
+                    brief: 'Root package.json: name from the project, main server.js, start script "node server.js", and only the well-known dependencies server.js actually imports (express ^4.19.2, cors ^2.8.5 if used).'
+                })
+            }
+            await notifyProgress(options, { phase: 'plan_entrypoint_injected', path: 'server.js' })
+        }
+    }
     record.plan = plan
     record.task = task || record.task
     update(record, { stage: 'planned', status: 'planned' })
@@ -483,6 +510,64 @@ const responsiveDesignCheck = (record) => {
     }
     if (problems.length) return { name: 'responsive-design', success: false, output: `Site is not mobile-friendly: ${problems.join('; ')}. Add <meta name="viewport" content="width=device-width, initial-scale=1"> and responsive @media CSS (stacked layouts, fluid grids) for screens under 860px and 520px.` }
     return { name: 'responsive-design', success: true, output: 'Entry HTML has a viewport meta and responsive @media CSS.' }
+}
+
+// Deterministic responsive safety net (ChamaSave Tracker, 2026-12-09: the
+// generator ignored the @media instruction in its prompt, then two LLM
+// repair rounds also failed to add it and the build died at the repair
+// limit). Mobile-friendliness is now guaranteed by construction: any
+// entry HTML missing the viewport meta or @media CSS gets a standard
+// responsive block injected — at write time and again before validation —
+// instead of burning repair attempts hoping a model complies.
+const RESPONSIVE_STYLE_BLOCK = `<style data-bera-responsive="1">
+*{box-sizing:border-box}
+img,video,canvas,svg,table{max-width:100%}
+body{overflow-x:hidden}
+@media (max-width:860px){
+  header,nav{flex-wrap:wrap}
+  [class*="grid"],[class*="cards"],[class*="row"],[class*="columns"]{grid-template-columns:1fr!important;flex-direction:column}
+  main,section,.container,.wrap{width:auto!important;max-width:100%!important;padding-left:16px;padding-right:16px}
+  h1{font-size:clamp(1.8rem,8vw,2.6rem)}
+  table{display:block;overflow-x:auto}
+  button,a,input,select,textarea{min-height:44px}
+}
+@media (max-width:520px){
+  body{font-size:15px}
+  h1{font-size:clamp(1.5rem,9vw,2rem)}
+  h2{font-size:1.3rem}
+  header,nav{gap:8px}
+  [class*="grid"],[class*="cards"]{gap:10px}
+}
+</style>`
+const ensureResponsiveHtml = html => {
+    let out = String(html || '')
+    let changed = false
+    if (!/name\s*=\s*["']viewport["']/i.test(out)) {
+        const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        if (/<head\b[^>]*>/i.test(out)) out = out.replace(/<head\b[^>]*>/i, m => `${m}\n  ${meta}`)
+        else if (/<html\b[^>]*>/i.test(out)) out = out.replace(/<html\b[^>]*>/i, m => `${m}\n<head>${meta}</head>`)
+        else out = `${meta}\n${out}`
+        changed = true
+    }
+    if (!/@media/i.test(out)) {
+        if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, `${RESPONSIVE_STYLE_BLOCK}\n</head>`)
+        else if (/<\/body>/i.test(out)) out = out.replace(/<\/body>/i, `${RESPONSIVE_STYLE_BLOCK}\n</body>`)
+        else out = `${out}\n${RESPONSIVE_STYLE_BLOCK}`
+        changed = true
+    }
+    return { html: out, changed }
+}
+const ensureResponsiveDesign = record => {
+    let fixed = 0
+    for (const rel of ['index.html', 'public/index.html', 'src/index.html']) {
+        const full = path.join(record.dir, rel)
+        let html
+        try { html = fs.readFileSync(full, 'utf8') } catch { continue }
+        const result = ensureResponsiveHtml(html)
+        if (result.changed) { fs.writeFileSync(full, result.html); fixed++ }
+    }
+    if (fixed) event(record, 'responsive_design_ensured', { files: fixed })
+    return fixed
 }
 
 // Parse-check generated JavaScript with node's own parser. Returns the
@@ -893,6 +978,7 @@ const executeStep = async (record, step, options = {}) => {
             // (http-server . -p 3000) dies with EADDRINUSE and the deployment
             // fails. Normalise package.json start scripts to honour $PORT.
             if (path.basename(target) === 'package.json') content = normalizePackageJsonStart(content)
+            if (/\.html?$/i.test(target)) content = ensureResponsiveHtml(content).html
             fs.writeFileSync(target, content)
         } catch (error) {
             return { success: false, output: `Writing ${step.path} failed: ${error.message}` }
@@ -966,9 +1052,9 @@ const deterministicRepairSteps = (record, failure) => {
 }
 
 const repair = async (record, failure, options) => {
-    if ((record.repairs || []).length >= (options.maxRepairs ?? 2)) return { success: false, error: 'Repair limit reached.' }
+    if ((record.repairs || []).length >= (options.maxRepairs ?? 2)) return { success: false, error: `Repair limit reached. Still broken: ${String(failure || '').split('\n').filter(Boolean).slice(0, 3).join('; ').slice(0, 400)}` }
     const context = `Project task: ${record.task}\nFailure output:\n${String(failure).slice(-10000)}\nProject inspection:\n${JSON.stringify(inspect(record.dir))}`
-    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
+    const repairPrompt = 'You are a senior software repair planner. Return one valid JSON object only: {"steps":[{"action":"write_file","path":"relative path from the project root","contentBase64":"base64 file content with no line breaks"}],"reason":"..."}. Every step action MUST be exactly one of "write_file", "mkdir", "build", "test", or "install"; choose one value and never put alternatives, pipes, or lists in action. The repair phase is local-only: never return deploy, publish, push, git, repository creation, or other external side-effect actions. Use mkdir only for a needed directory with a relative path. Fix EXACTLY the named failing check(s) — do not rewrite unrelated files. When the failure names responsive-design, the repaired HTML MUST contain <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> AND CSS @media queries at 860px and 520px that stack layouts on phones, preserving all existing content and features. When the failure says package.json starts a file that does not exist, the repair MUST write that exact file (e.g. server.js at the project root) with the complete application. When validation says there is no runnable application entrypoint, the repair MUST write a complete root-level index.html with <!doctype html>, <html>, <body>, and a meaningful <main> section, or a root package.json with a working start/build script and its root application entrypoint. Do not write only src/index.html, a bare doctype, or placeholder content. Do not create an extra project/project_root wrapper directory. Use contentBase64 for source files, never a literal content field. Never delete files or use secrets. The project is plain CommonJS Node: never use ESM import syntax in .js files — use require/module.exports.'
     const result = await brain.chat([{ role: 'system', content: repairPrompt }, { role: 'user', content: context }], {
         timeout: 45000,
         maxChars: 20000,
@@ -1269,6 +1355,35 @@ const bootCheck = async (record, rootScript, options = {}) => {
     } finally {
         try { child?.kill('SIGKILL') } catch {}
     }
+}
+
+// Post-execution entrypoint guard: if package.json starts a .js file that
+// still does not exist after execution + reconciliation, generate that
+// exact file from a brief deterministically (one targeted generation),
+// rather than spending LLM repair rounds rediscovering the hole.
+const ensureEntrypointFile = async (record, options = {}) => {
+    try {
+        const pkgPath = path.join(record.dir, 'package.json')
+        if (!fs.existsSync(pkgPath)) return null
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+        const scriptText = String(pkg?.scripts?.start || '')
+        const m = scriptText.match(/(?:^|\s)node\s+(?:--\S+\s+)*([^\s&;|]+\.js)\b/)
+        const target = m ? m[1] : null
+        if (!target) return null
+        const full = path.join(record.dir, target)
+        if (fs.existsSync(full) && fs.statSync(full).size > 0) return null
+        if (!inside(record.dir, full)) return null
+        const generated = await generateFileContent(record, {
+            action: 'write_file',
+            path: target,
+            brief: `The complete single-file backend for the app described in the project task, COMPACT (under 6500 characters total — terse code, no comments, short helper names): plain CommonJS Node with Express and express.json(), every API route the frontend in public/ calls, data stored in a JSON file under data/, serves the static frontend from public/, listens on process.env.PORT || 3000. This file is the application entrypoint named by package.json — it must run standalone with \`node ${target}\`.`
+        }, options)
+        if (!generated.success) { event(record, 'entrypoint_generation_failed', { path: target, error: String(generated.error || '').slice(0, 300) }); return null }
+        fs.mkdirSync(path.dirname(full), { recursive: true })
+        fs.writeFileSync(full, generated.text)
+        event(record, 'entrypoint_file_generated', { path: target })
+        return target
+    } catch { return null }
 }
 
 const validate = async (record, options = {}) => {
@@ -1598,6 +1713,8 @@ const run = async options => {
     ensureRootPackageJson(record)
     ensureStartScript(record)
     reconcileEntrypoint(record)
+    await ensureEntrypointFile(record, options)
+    ensureResponsiveDesign(record)
     sanitizeGeneratedScripts(record)
     await notifyProgress(options, { phase: 'validation' })
     let validation = await validate(record, options)
@@ -1607,13 +1724,27 @@ const run = async options => {
     // needs several heal-and-recheck cycles.
     for (let heal = 0; !validation.success && heal < 4; heal++) {
         const failureText = validation.checks.filter(c => !c.success).map(c => c.output).join('\n')
-        if (!fixUnresolvableDependencies(record, failureText) && !reconcileEntrypoint(record)) break
+        const healed = fixUnresolvableDependencies(record, failureText) || reconcileEntrypoint(record) || ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options)
+        if (!healed) break
         validation = await validate(record, options)
     }
     let repairError = null
+    const seenFailedChecks = new Set()
     for (let attempt = 0; !validation.success && attempt < (options.maxRepairs ?? 2); attempt++) {
+        const failedNow = validation.checks.filter(c => !c.success)
+        // Escalation: a check that already failed once gets the
+        // deterministic fix first, not another identical LLM repair round
+        // (ChamaSave: responsive-design failed twice the same way).
+        if (failedNow.some(c => seenFailedChecks.has(c.name))) {
+            const healed = ensureResponsiveDesign(record) || await ensureEntrypointFile(record, options) || reconcileEntrypoint(record)
+            if (healed) {
+                validation = await validate(record, options)
+                if (validation.success) break
+            }
+        }
+        failedNow.forEach(c => seenFailedChecks.add(c.name))
         await notifyProgress(options, { phase: 'repair', attempt: attempt + 1, total: options.maxRepairs ?? 2 })
-        const failureText = validation.checks.filter(c => !c.success).map(c => c.output).join('\n')
+        const failureText = validation.checks.filter(c => !c.success).map(c => `${c.name}: ${c.output}`).join('\n')
         if (fixUnresolvableDependencies(record, failureText)) {
             validation = await validate(record, options)
             repairError = validation.success ? null : `Dependency versions were corrected but validation still fails: ${validation.checks.filter(check => !check.success).map(check => check.output).join('\\n')}`
@@ -1626,7 +1757,8 @@ const run = async options => {
     }
     if (!validation.success) {
         update(record, { status: 'failed', stage: 'validation_failed' })
-        return { success: false, ...(repairError ? { error: `Automatic repair failed: ${repairError}` } : {}), validation, record }
+        const stillBroken = validation.checks.filter(c => !c.success).map(c => `${c.name} — ${String(c.output).split('\n')[0].slice(0, 220)}`).join('; ')
+        return { success: false, error: `Automatic repair could not fix everything. Still broken: ${stillBroken}`, validation, record }
     }
     await notifyProgress(options, { phase: 'checkpoint' })
     const saved = await checkpoint(record, options.message || `feat: ${record.name} generated by Bera AI`)
@@ -1649,4 +1781,4 @@ const run = async options => {
     return { success: true, record, validation, screenshot: previewScreenshot }
 }
 
-module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck }
+module.exports = { run, create, get, list: userId => Object.values(load().projects).filter(p => !userId || p.userId === userId), inspect, makePlan, executeStep, safePackageManagerCommand, validate, bootCheck, checkpoint, previewStart, previewStop, screenshot, validateRevisionEdits, normalizePackageJsonStart, ensureRootPackageJson, sanitizeDependencyVersions, fixUnresolvableDependencies, ensureStartScript, sanitizeGeneratedScripts, reconcileEntrypoint, deterministicRepairSteps, repair, photoLibraryFor, responsiveDesignCheck, ensureResponsiveHtml, ensureResponsiveDesign, ensureEntrypointFile }
