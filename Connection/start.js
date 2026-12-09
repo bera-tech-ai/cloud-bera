@@ -731,7 +731,18 @@ const startBot = async () => {
         // messages. See Library/lib/upsert-filter.js for the full why.
         if (type !== 'notify' && type !== 'append') return
         for (const msg of messages) {
-            if (!shouldProcessUpsertMessage(type, msg)) continue
+            // Diagnostic: every inbound upsert is logged with its fate, so
+            // "online but silent" is distinguishable from "nothing arrived"
+            // (self-chat fromMe messages were previously invisible here).
+            const _ageS = msg?.messageTimestamp
+                ? Math.round(Date.now() / 1000 - Number(msg.messageTimestamp?.toNumber ? msg.messageTimestamp.toNumber() : msg.messageTimestamp))
+                : -1
+            const _jidKind = String(msg.key?.remoteJid || '').split('@')[1] || '?'
+            if (!shouldProcessUpsertMessage(type, msg)) {
+                console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message}`)
+                continue
+            }
+            console.log(`[INBOUND] type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message}`)
             // Auto status view
             if (msg.key?.remoteJid === 'status@broadcast') {
                 if (global.db?.data?.settings?.autoStatusView) {
