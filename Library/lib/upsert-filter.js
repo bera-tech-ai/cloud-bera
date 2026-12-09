@@ -26,6 +26,30 @@
 // the bot's own spoken replies are never transcribed back.
 
 const APPEND_FRESH_MS = 120 * 1000
+// Owner commands/triggers queued while the bot was down (restart, outage)
+// are delivered on reconnect minutes later. Dropping them at 120s made
+// "sent while restarting" indistinguishable from "bot dead" (2026-12-09,
+// twice). Trigger-like fromMe appends get a 30-minute window; the
+// Handler's duplicate-id set + fromMe trigger guard still apply, and
+// plain chatter/history keeps the strict 120s window.
+const APPEND_TRIGGER_FRESH_MS = 30 * 60 * 1000
+
+const extractText = (msg) => {
+    const M = msg?.message || {}
+    const inner = M.ephemeralMessage?.message || M.viewOnceMessage?.message || M
+    return String(
+        inner.conversation
+        || inner.extendedTextMessage?.text
+        || inner.imageMessage?.caption
+        || inner.videoMessage?.caption
+        || ''
+    ).trim()
+}
+
+// A message the owner clearly addressed to the bot: command prefix or
+// bera/agent trigger. Bot-sent cards/replies never match (they start
+// with card framing), so ONLINE-card echoes stay dropped downstream.
+const isOwnerTriggerText = (text) => /^[.!#\/]/.test(text) || /^(bera|agent)\b/i.test(text)
 
 // messageTimestamp arrives in seconds; Baileys may hand it over as a
 // number, a numeric string, or a protobuf Long ({ toNumber() }).
@@ -49,7 +73,8 @@ const isFreshAppendMessage = (msg, now = Date.now()) => {
     if (!Number.isFinite(tsMs)) return false
     // A timestamp slightly in the future (clock skew) yields a negative
     // age and counts as fresh; anything older than the window does not.
-    return now - tsMs <= APPEND_FRESH_MS
+    const windowMs = isOwnerTriggerText(extractText(msg)) ? APPEND_TRIGGER_FRESH_MS : APPEND_FRESH_MS
+    return now - tsMs <= windowMs
 }
 
 // Should this upsert message be handed to the Handler?
@@ -63,4 +88,4 @@ const shouldProcessUpsertMessage = (type, msg, now = Date.now()) => {
     return isFreshAppendMessage(msg, now)
 }
 
-module.exports = { shouldProcessUpsertMessage, isFreshAppendMessage, APPEND_FRESH_MS }
+module.exports = { shouldProcessUpsertMessage, isFreshAppendMessage, extractText, isOwnerTriggerText, APPEND_FRESH_MS, APPEND_TRIGGER_FRESH_MS }

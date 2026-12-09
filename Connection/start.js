@@ -738,11 +738,16 @@ const startBot = async () => {
                 ? Math.round(Date.now() / 1000 - Number(msg.messageTimestamp?.toNumber ? msg.messageTimestamp.toNumber() : msg.messageTimestamp))
                 : -1
             const _jidKind = String(msg.key?.remoteJid || '').split('@')[1] || '?'
+            // Preview only the owner's own text (self-chat diagnosis);
+            // other people's message content stays out of the log.
+            const _preview = msg.key?.fromMe
+                ? JSON.stringify(String(msg.message?.conversation || msg.message?.extendedTextMessage?.text || msg.message?.imageMessage?.caption || '').slice(0, 40))
+                : '""'
             if (!shouldProcessUpsertMessage(type, msg)) {
-                console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message}`)
+                console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
                 continue
             }
-            console.log(`[INBOUND] type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message}`)
+            console.log(`[INBOUND] type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
             // Auto status view
             if (msg.key?.remoteJid === 'status@broadcast') {
                 if (global.db?.data?.settings?.autoStatusView) {

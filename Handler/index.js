@@ -678,12 +678,26 @@ const handleMessage = async (conn, rawMsg) => {
         // Skip any message that arrived before the bot connected (replayed history)
         const msgTime = m.messageTimestamp || rawMsg.messageTimestamp || 0
         const readyAt = global.botReadyAt || 0
-        if (msgTime && readyAt && msgTime < readyAt - 5) return
+        if (msgTime && readyAt && msgTime < readyAt - 5) {
+            // Owner commands/triggers sent while the bot was restarting are
+            // delivered after reconnect with pre-ready timestamps. Dropping
+            // them silently read as "online but dead" (2026-12-09). Let
+            // trigger-like fromMe messages through for 30 minutes; the
+            // duplicate-id check below still prevents double execution.
+            const _t = String(m.text || '').trim()
+            const _triggerLike = /^[.!#\/]/.test(_t) || /^(bera|agent)\b/i.test(_t)
+            const _ageS = Math.floor(Date.now() / 1000) - Number(msgTime)
+            if (!(m.fromMe && _triggerLike && _ageS <= 30 * 60)) {
+                console.log(`[HANDLER] dropped reason=pre-ready fromMe=${!!m.fromMe} age=${_ageS}s text=${JSON.stringify(_t.slice(0, 40))}`)
+                return
+            }
+            console.log(`[HANDLER] pre-ready owner trigger accepted age=${_ageS}s text=${JSON.stringify(_t.slice(0, 40))}`)
+        }
 
         // Skip duplicates (WhatsApp sometimes fires upsert twice for same msg)
         const msgId = rawMsg.key?.id
         if (msgId) {
-            if (_seenMsgIds.has(msgId)) return
+            if (_seenMsgIds.has(msgId)) { console.log(`[HANDLER] dropped reason=duplicate id=${String(msgId).slice(-8)}`); return }
             _seenMsgIds.add(msgId)
             if (_seenMsgIds.size > 500) {
                 const first = _seenMsgIds.values().next().value
@@ -1000,7 +1014,10 @@ const handleMessage = async (conn, rawMsg) => {
             const firstWord = rawText.split(/\s+/)[0].toLowerCase()
             const noPrefixHit = noPrefix && commandMap.has(firstWord)
             const isOwnerTrigger = /^(bera|agent)\b/i.test(rawText.trim())
-            if (!rawText.startsWith(prefix) && !noPrefixHit && !isOwnerTrigger) return
+            if (!rawText.startsWith(prefix) && !noPrefixHit && !isOwnerTrigger) {
+                console.log(`[HANDLER] dropped reason=fromMe-guard text=${JSON.stringify(rawText.slice(0, 40))}`)
+                return
+            }
         }
 
         if (!m.text?.trim() && !m.mimetype) return

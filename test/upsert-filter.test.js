@@ -104,6 +104,15 @@ test('start.js wiring: the upsert handler gates on the filter, notify path intac
     // …replaced by an append-aware gate plus the per-message predicate.
     assert.match(src, /if \(type !== 'notify' && type !== 'append'\) return/)
     const handler = src.slice(src.indexOf("conn.ev.on('messages.upsert'"))
-    assert.match(handler.slice(0, 1200), /shouldProcessUpsertMessage\(type, msg\)/)
+    assert.match(handler.slice(0, 3000), /shouldProcessUpsertMessage\(type, msg\)/)
     assert.match(handler, /await handleMessage\(conn, msg\)/)
+})
+
+test("'append': owner trigger queued during restart survives 30min window", () => {
+    const { APPEND_TRIGGER_FRESH_MS } = require('../Library/lib/upsert-filter')
+    const mk = (text, ageS) => ({ key: { id: 'Q', remoteJid: '254787527753@s.whatsapp.net', fromMe: true }, message: { conversation: text }, messageTimestamp: NOW_S - ageS })
+    assert.equal(shouldProcessUpsertMessage('append', mk('.ping', 600), NOW), true)
+    assert.equal(shouldProcessUpsertMessage('append', mk('Agent, build the portal', 600), NOW), true)
+    assert.equal(shouldProcessUpsertMessage('append', mk('just chatting to myself', 600), NOW), false)
+    assert.equal(shouldProcessUpsertMessage('append', mk('.ping', APPEND_TRIGGER_FRESH_MS / 1000 + 1), NOW), false)
 })
