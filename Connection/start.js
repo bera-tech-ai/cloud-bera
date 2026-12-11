@@ -27,6 +27,7 @@ const {
     releaseSessionLease
 } = require('../Database')
 const { handleMessage, handleGroupEvents, handleAntiDelete, handleAntiEdit } = require('../Handler')
+const { heartbeatSessionLeaseWithRetry } = require('../Library/lib/session-lease')
 const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
 const config = require('../Config')
 
@@ -443,19 +444,34 @@ const startBot = async () => {
         _sessionLeaseHeld = true
         if (!_sessionLeaseTimer) {
             const intervalMs = Math.max(10000, Math.floor((lease.ttlSeconds * 1000) / 3))
+            // Retries can outlast one interval (max ~31s of backoff vs a
+            // 30s interval at the default 90s TTL): never run two
+            // heartbeats concurrently — skip a tick while one is in flight.
+            let leaseHeartbeatInFlight = false
             _sessionLeaseTimer = setInterval(async () => {
+                if (leaseHeartbeatInFlight) return
+                leaseHeartbeatInFlight = true
                 try {
-                    const alive = await heartbeatSessionLease(_sessionLeaseId)
-                    if (alive) return
+                    const result = await heartbeatSessionLeaseWithRetry(
+                        () => heartbeatSessionLease(_sessionLeaseId)
+                    )
+                    if (result.outcome === 'alive') return
+                    if (result.outcome === 'transient') {
+                        // Transient DB/network failure (e.g. a heartbeat
+                        // query timeout): the lease is NOT proven lost, so
+                        // keep the timer running and try again next
+                        // interval instead of killing a healthy bot.
+                        // Exiting here looped the platform's auto-restart
+                        // into WhatsApp 429s (deployment 4, 2026-12-11).
+                        beraLog.warn(`Session lease heartbeat failed after ${result.attempts} attempts: ${result.error?.message}. Keeping the bot alive; will retry next interval.`)
+                        return
+                    }
                     beraLog.err(`Lost database lease for WhatsApp session ${_sessionLeaseId}; stopping to prevent error 440.`)
                     clearInterval(_sessionLeaseTimer)
                     _sessionLeaseTimer = null
                     process.exit(1)
-                } catch (error) {
-                    beraLog.err(`Session lease heartbeat failed: ${error.message}`)
-                    clearInterval(_sessionLeaseTimer)
-                    _sessionLeaseTimer = null
-                    process.exit(1)
+                } finally {
+                    leaseHeartbeatInFlight = false
                 }
             }, intervalMs)
             _sessionLeaseTimer.unref?.()
