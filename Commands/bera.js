@@ -1,4 +1,5 @@
 const { nickAi, MAX_HISTORY } = require('../Library/lib/bera')
+const { getToggle, setToggle } = require('../Library/lib/bot-settings')
 const config = require('../Config')
 const { detectIntent } = require('../Library/router')
 const { cloneRepo, setupRepoRemote, gitPush, gitStatus, gitLog, runShell } = require('../Library/actions/shell')
@@ -1531,12 +1532,12 @@ Start immediately with the code — no lengthy intro.`
         const wantsPrivate = /private/i.test(text)
         const wantsPublic  = /public/i.test(text)
         if (!wantsPrivate && !wantsPublic) {
-            const cur = global.db?.data?.settings?.mode || 'public'
+            const cur = getToggle(global.db?.data || {}, 'publicMode') ? 'public' : 'private'
             return reply(`⚙️ *Bot Mode*\n\nCurrent: *${cur}*\n\nSay:\n• _"Bera set mode to private"_ — only you can use the bot\n• _"Bera set mode to public"_ — everyone can use the bot`)
         }
         if (!global.db.data.settings) global.db.data.settings = {}
         const newMode = wantsPrivate ? 'private' : 'public'
-        global.db.data.settings.mode = newMode
+        setToggle(global.db.data, 'publicMode', newMode === 'public')
         await global.db.write()
         const icon = newMode === 'private' ? '🔒' : '🌐'
         return reply(`${icon} *Bot mode set to ${newMode}!*\n\n${newMode === 'private' ? '🔒 Only you (owner) can now use the bot.' : '🌐 Everyone can now use the bot.'}`)
@@ -1552,8 +1553,8 @@ Start immediately with the code — no lengthy intro.`
             return reply(
                 '╭══〘 *📊 STATUS SETTINGS* 〙═⊷\n' +
                 '┃\n' +
-                '┃ 👁️ Auto View: *' + (s.autoStatusView ? 'ON ✅' : 'OFF ❌') + '*\n' +
-                '┃ ❤️  Auto Like: *' + (s.autoStatusLike ? 'ON ✅' : 'OFF ❌') + '*\n' +
+                '┃ 👁️ Auto View: *' + (getToggle(global.db.data, 'autoStatusView') ? 'ON ✅' : 'OFF ❌') + '*\n' +
+                '┃ ❤️  Auto Like: *' + (getToggle(global.db.data, 'autoStatusLike') ? 'ON ✅' : 'OFF ❌') + '*\n' +
                 '┃\n' +
                 '┃ Say:\n' +
                 '┃ • _"Bera enable auto status view"_\n' +
@@ -1564,7 +1565,7 @@ Start immediately with the code — no lengthy intro.`
         }
         const wantsOn  = /on|enable|activate/i.test(text) || intent === 'auto_status_view_on'
         const wantsOff = /off|disable|deactivate/i.test(text) || intent === 'auto_status_view_off'
-        s.autoStatusView = wantsOff ? false : (wantsOn ? true : !s.autoStatusView)
+        setToggle(global.db.data, 'autoStatusView', wantsOff ? false : (wantsOn ? true : !getToggle(global.db.data, 'autoStatusView')))
         await global.db.write()
         return reply(`👁️ *Auto Status View: ${s.autoStatusView ? 'ON ✅' : 'OFF ❌'}*\n\nBera will ${s.autoStatusView ? 'now automatically view' : 'no longer view'} all status updates.`)
     }
@@ -1577,7 +1578,7 @@ Start immediately with the code — no lengthy intro.`
         const s = global.db.data.settings
         const wantsOn  = /on|enable|activate/i.test(text) || intent === 'auto_status_like_on'
         const wantsOff = /off|disable|deactivate/i.test(text) || intent === 'auto_status_like_off'
-        s.autoStatusLike = wantsOff ? false : (wantsOn ? true : !s.autoStatusLike)
+        setToggle(global.db.data, 'autoStatusLike', wantsOff ? false : (wantsOn ? true : !getToggle(global.db.data, 'autoStatusLike')))
         await global.db.write()
         return reply(`❤️ *Auto Status Like: ${s.autoStatusLike ? 'ON ✅' : 'OFF ❌'}*\n\nBera will ${s.autoStatusLike ? 'now automatically react to' : 'no longer react to'} status updates.`)
     }
@@ -2067,7 +2068,7 @@ Start immediately with the code — no lengthy intro.`
                 if (!isOwner) return reply(`❌ Owner only.`)
                 if (!global.db.data.settings) global.db.data.settings = {}
                 const mode = p.mode || ((/private/i.test(text)) ? 'private' : 'public')
-                global.db.data.settings.mode = mode
+                setToggle(global.db.data, 'publicMode', mode === 'public')
                 await global.db.write()
                 return reply(`${mode === 'private' ? '🔒' : '🌐'} *Bot mode set to ${mode}!*\n${mode === 'private' ? 'Only you can use the bot now.' : 'Everyone can use the bot now.'}`)
             }
@@ -2075,7 +2076,7 @@ Start immediately with the code — no lengthy intro.`
                 if (!isOwner) return reply(`❌ Owner only.`)
                 if (!global.db.data.settings) global.db.data.settings = {}
                 const on = p.state === 'on'
-                global.db.data.settings.autoStatusView = on
+                setToggle(global.db.data, 'autoStatusView', on)
                 await global.db.write()
                 return reply(`👁️ *Auto Status View: ${on ? 'ON ✅' : 'OFF ❌'}*`)
             }
@@ -2083,7 +2084,7 @@ Start immediately with the code — no lengthy intro.`
                 if (!isOwner) return reply(`❌ Owner only.`)
                 if (!global.db.data.settings) global.db.data.settings = {}
                 const on = p.state === 'on'
-                global.db.data.settings.autoStatusLike = on
+                setToggle(global.db.data, 'autoStatusLike', on)
                 await global.db.write()
                 return reply(`❤️ *Auto Status Like: ${on ? 'ON ✅' : 'OFF ❌'}*`)
             }

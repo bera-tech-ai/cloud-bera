@@ -2,6 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const archiver = require('archiver')
 const os = require('os')
+const { getToggle, setToggle } = require('../Library/lib/bot-settings')
 
 const handle = async (m, { conn, text, reply, react, prefix, command, sender, chat, isOwner, args }) => {
 
@@ -302,7 +303,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
                 `Example: just type *play Burna Boy* instead of *${prefix}play Burna Boy*`
             )
         }
-        global.db.data.settings.noPrefix = toggle === 'on'
+        setToggle(global.db.data, 'noPrefix', toggle === 'on')
         await global.db.write()
         if (toggle === 'on') {
             return reply(
@@ -321,7 +322,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         if (!isOwner) return reply(`⛔ Owner only.`)
         const toggle = args[0]?.toLowerCase()
         if (!toggle || !['on', 'off'].includes(toggle)) return reply(`❌ Usage: ${prefix}autostatusview on/off`)
-        global.db.data.settings.autoStatusView = toggle === 'on'
+        setToggle(global.db.data, 'autoStatusView', toggle === 'on')
         await global.db.write()
         return reply(`👁️ Auto status view *${toggle.toUpperCase()}*.\nNick will ${toggle === 'on' ? 'automatically view' : 'no longer view'} all WhatsApp statuses.`)
     }
@@ -330,7 +331,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         if (!isOwner) return reply(`⛔ Owner only.`)
         const toggle = args[0]?.toLowerCase()
         if (!toggle || !['on', 'off'].includes(toggle)) return reply(`❌ Usage: ${prefix}autotyping on/off`)
-        global.db.data.settings.autoTyping = toggle === 'on'
+        setToggle(global.db.data, 'autoTyping', toggle === 'on')
         await global.db.write()
         return reply(`⌨️ Auto typing indicator *${toggle.toUpperCase()}*.\nNick will ${toggle === 'on' ? 'show typing...' : 'no longer show typing...'} while processing commands.`)
     }
@@ -339,7 +340,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         if (!isOwner) return reply(`⛔ Owner only.`)
         const toggle = args[0]?.toLowerCase()
         if (!toggle || !['on', 'off'].includes(toggle)) return reply(`❌ Usage: ${prefix}autobio on/off`)
-        global.db.data.settings.autobio = toggle === 'on'
+        setToggle(global.db.data, 'autobio', toggle === 'on')
         await global.db.write()
         const bios = global.db.data.settings.bios || []
         if (toggle === 'on' && !bios.length) return reply(`⚠️ Auto-bio turned ON but no bios set.\n\nAdd bios with:\n${prefix}addbio <text>\n\nVariables: {time} {date} {users} {commands} {botname}`)
@@ -379,7 +380,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
     if (command === 'listbios') {
         if (!isOwner) return reply(`⛔ Owner only.`)
         const bios = global.db.data.settings?.bios || []
-        const autoOn = global.db.data.settings?.autobio
+        const autoOn = getToggle(global.db?.data || {}, 'autobio')
         if (!bios.length) return reply(`📭 No bios set. Add with ${prefix}addbio <text>`)
         const list = bios.map((b, i) => `${i + 1}. _"${b}"_`).join('\n')
         return reply(`📝 *Auto-Bio List* (${autoOn ? '🟢 ON' : '🔴 OFF'}):\n\n${list}\n\nRotates every hour.`)
@@ -454,7 +455,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         if (!isOwner) return reply('⛔ Owner only.')
         const modeInput = text?.trim().toLowerCase()
         if (!modeInput || !['public','private'].includes(modeInput)) {
-            const current = global.db?.data?.settings?.mode || 'public'
+            const current = getToggle(global.db?.data || {}, 'publicMode') ? 'public' : 'private'
             return reply(
                 `╭══〘 *⚙️ BOT MODE* 〙═⊷\n` +
                 `┃❍ Current: *${current.toUpperCase()}*\n` +
@@ -467,7 +468,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
             )
         }
         if (!global.db.data.settings) global.db.data.settings = {}
-        global.db.data.settings.mode = modeInput
+        setToggle(global.db.data, 'publicMode', modeInput === 'public')
         await global.db.write()
         const icon = modeInput === 'public' ? '🌐' : '🔒'
         return reply(

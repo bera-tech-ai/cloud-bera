@@ -1,4 +1,5 @@
 const config = require('../Config')
+const { getToggle } = require('../Library/lib/bot-settings')
 
 const isAuthorized = (sender) => {
     const db = global.db
@@ -11,7 +12,10 @@ const isAuthorized = (sender) => {
     if (phoneNumbers.includes(ownerNumber)) return { authorized: true, isOwner: true }
     const user = db.data?.users?.[senderValues[0]]
     if (user?.banned) return { authorized: false, isOwner: false }
-    const mode = db.data?.settings?.mode || 'public'
+    // Public mode is a unified toggle (Library/lib/bot-settings.js):
+    // PUBLIC_MODE env seeds settings.mode on first boot; unset mode reads
+    // as private (PUBLIC_MODE default false).
+    const mode = getToggle(db.data || {}, 'publicMode') ? 'public' : 'private'
     if (mode === 'public') return { authorized: true, isOwner: false }
     // Private mode — also allow sudo users
     const sudoList = db.data?.settings?.sudo || []
