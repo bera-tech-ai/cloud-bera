@@ -1,26 +1,44 @@
 'use strict'
 
-// Library/lib/bot-settings.js — Unified bot configuration toggles.
+// Library/lib/bot-settings.js — Unified bot configuration.
 //
-// The bot's on/off switches used to live in a dozen places: Plugins/status.js
-// (.sv/.sl), Plugins/chatbera.js (chatbera.globalEnabled/groupEnabled),
-// Plugins/grouptools.js (in-memory only), Commands/admin.js + Commands/bera.js
-// (duplicate status/autobio toggles), Handler/index.js (natural-language
-// intents) and Library/lib/recovery-gate.js. This module is the single source
-// of truth: every toggle's DB key, deploy-time env var, human label, default
-// and the command that flips it.
+// This module is the single source of truth for the settings Bera sets in
+// his usual BeraHost deploy flow (configure number → deploy) and then
+// controls live from the bot. The deploy form writes ENV VARS; the bot
+// seeds its DB from them on first boot; after that the DB wins and the
+// bot commands are the live control.
 //
-// Storage notes:
-//  - Most toggles live under db.data.settings[<key>].
-//  - The two chatbera toggles live under db.data.chatbera (globalEnabled /
-//    groupEnabled) — getToggle/setToggle hide that mapping.
-//  - autoTyping is canonical; the legacy lowercase `autotyping` key (written
-//    by an old Handler intent) is still read as a fallback, and setToggle
-//    clears it so the two can never disagree again.
+//   Deploy env = starting values only. DB wins after. Bot commands are
+//   live control. (Rule approved 2026-12-11.)
 //
-// Env vars are *initial* values only: applyEnvDefaults() fills a key only
-// when it is currently undefined, so a deploy-time env var seeds a fresh
-// install but never clobbers a value the owner already set in the bot.
+// Three kinds of deploy field:
+//  - TOGGLES — true/false switches. Live under db.data.settings[<key>],
+//    except `chatbera` (db.data.chatbera.globalEnabled) and `publicMode`
+//    (db.data.settings.mode, 'public'/'private'). Defaults live HERE, not
+//    in Database/index.js defaultData: a key that is undefined in the DB
+//    reads its module default, so a deploy-time env var can still seed a
+//    fresh install — and a value the owner already set (toggled or seeded)
+//    is never overwritten.
+//  - IDENTITY_FIELDS — strings (owner number, prefix, bot name, ...).
+//    Seeded into db.data.settings on first boot when the stored value is
+//    missing or empty; never overwrite a non-empty stored value. Runtime
+//    still reads OWNER_NUMBER / BOT_NAME from the environment where it
+//    already did (Config); the DB copy is what `.settings` shows and edits.
+//  - SECRET_FIELDS — AI keys. Env-only: the providers read them straight
+//    from process.env (Library/actions/brain.js, giftedapi.js, ...).
+//    They are NEVER written to the DB and NEVER displayed — `.settings`
+//    only reports set / not set.
+//
+// Legacy lowercase aliases: an old Handler intent wrote `autotyping` and
+// Commands/group.js wrote `anticall`. Both are still honoured as read
+// fallbacks while the canonical key is unset; setToggle clears the alias
+// so the two can never disagree again.
+//
+// Anti-delete / anti-edit deliberately have NO global toggle here: they
+// stay per-group via `.antidelete` / `.antiedit`, persisted into
+// db.data.groups[chat] (Plugins/grouptools.js). groupGuardEnabled is the
+// per-group fallback chain for those guards: per-chat settings key →
+// db.data.groups[chat] → in-memory mirror → off.
 
 const TRUTHY_ENV = new Set(['1', 'true', 'yes', 'on'])
 const FALSY_ENV = new Set(['0', 'false', 'no', 'off'])
@@ -33,24 +51,43 @@ const parseEnvBool = value => {
     return undefined
 }
 
-// key: db.data.settings key (or the chatbera-mapped key below)
-// env: deploy-time env var that seeds the key on first boot
+// key: db.data.settings key (see the per-key notes below)
+// env: deploy-form env var that seeds the key on first boot
 // command: the bot command that flips it (what .settings lists)
-// scope: 'global' (whole bot) or 'group-default' (default for groups that
-//        have no per-group value of their own)
+// scope: 'global' (whole bot)
 const TOGGLES = [
-    { key: 'autoStatusView', env: 'BERA_STATUS_VIEW', label: 'Auto status view', desc: 'Automatically view all status updates', default: true, command: '.sv', scope: 'global' },
-    { key: 'autoStatusLike', env: 'BERA_STATUS_LIKE', label: 'Auto status like', desc: 'Automatically react to status updates', default: false, command: '.sl', scope: 'global' },
-    { key: 'chatbera', env: 'BERA_CHATBERA', label: 'ChatBera AI replies', desc: 'Reply as Bera in DMs (db.data.chatbera.globalEnabled)', default: false, command: '.chatbera on/off', scope: 'global' },
-    { key: 'chatberaGroups', env: 'BERA_CHATBERA_GROUPS', label: 'ChatBera in groups', desc: 'Allow ChatBera replies in groups (db.data.chatbera.groupEnabled)', default: false, command: '.chatbera group on/off', scope: 'global' },
-    { key: 'allowViewOnceRecovery', env: 'BERA_ALLOW_VIEWONCE_RECOVERY', label: 'View-once recovery', desc: 'Allow .vv / auto view-once recovery (spec §25 opt-in)', default: false, command: '.settings viewonce on/off', scope: 'global' },
-    { key: 'allowDeletedRecovery', env: 'BERA_ALLOW_DELETED_RECOVERY', label: 'Deleted-message recovery', desc: 'Allow .deleted / delwatch recovery (spec §25 opt-in)', default: false, command: '.settings deleted on/off', scope: 'global' },
-    { key: 'antideleteDefault', env: 'BERA_ANTIDELETE_DEFAULT', label: 'Anti-delete (group default)', desc: 'Re-post deleted messages in groups with no per-group setting', default: false, command: '.settings antidelete on/off', scope: 'group-default' },
-    { key: 'antieditDefault', env: 'BERA_ANTIEDIT_DEFAULT', label: 'Anti-edit (group default)', desc: 'Reveal originals of edited messages in groups with no per-group setting', default: false, command: '.settings antiedit on/off', scope: 'group-default' },
-    { key: 'autobio', env: 'BERA_AUTOBIO', label: 'Auto bio rotation', desc: 'Rotate the profile bio every hour from the saved list', default: false, command: '.autobio', scope: 'global' },
-    { key: 'autoTyping', env: 'BERA_AUTOTYPING', label: 'Auto typing indicator', desc: 'Show typing… while processing commands', default: true, command: '.autotyping', scope: 'global' },
-    { key: 'autoread', env: 'BERA_AUTOREAD', label: 'Auto read', desc: 'Mark incoming messages as read', default: false, command: '.settings autoread on/off', scope: 'global' },
-    { key: 'autoReplyEnabled', env: 'BERA_AUTOREPLY', label: 'Auto reply', desc: 'Send the saved away message to DMs', default: false, command: '.settings autoreply on/off', scope: 'global' },
+    { key: 'autoStatusView', env: 'AUTO_STATUS_VIEW', label: 'Auto status view', desc: 'Automatically view all status updates', default: true, command: '.sv', scope: 'global' },
+    { key: 'autoStatusLike', env: 'AUTO_STATUS_LIKE', label: 'Auto status like', desc: 'Automatically react to status updates', default: false, command: '.sl', scope: 'global' },
+    { key: 'autoTyping', env: 'AUTO_TYPING', label: 'Auto typing indicator', desc: 'Show typing… while processing commands', default: true, command: '.autotyping', scope: 'global' },
+    { key: 'autobio', env: 'AUTO_BIO', label: 'Auto bio rotation', desc: 'Rotate the profile bio every hour from the saved list', default: false, command: '.autobio', scope: 'global' },
+    { key: 'autoread', env: 'AUTO_READ', label: 'Auto read', desc: 'Mark incoming messages as read', default: false, command: '.settings autoread on/off', scope: 'global' },
+    { key: 'antiCall', env: 'ANTI_CALL', label: 'Anti-call', desc: 'Automatically reject incoming voice/video calls', default: false, command: '.anticall', scope: 'global' },
+    { key: 'chatbera', env: 'CHATBERA', label: 'ChatBera AI replies', desc: 'Reply as Bera in DMs (db.data.chatbera.globalEnabled)', default: true, command: '.chatbera on/off', scope: 'global' },
+    { key: 'noPrefix', env: 'NO_PREFIX', label: 'No-prefix mode', desc: 'Commands work without the prefix', default: false, command: '.noprefix', scope: 'global' },
+    { key: 'publicMode', env: 'PUBLIC_MODE', label: 'Public mode', desc: 'Anyone can use the bot (off = private, owner only)', default: false, command: '.mode public/private', scope: 'global' },
+    { key: 'allowViewOnceRecovery', env: 'VIEWONCE_RECOVERY', label: 'View-once recovery', desc: 'Allow .vv / auto view-once recovery (spec §25 opt-in)', default: false, command: '.settings viewonce on/off', scope: 'global' },
+]
+
+// Identity fields from the deploy form. key: db.data.settings key.
+const IDENTITY_FIELDS = [
+    { key: 'ownerNumber', env: 'OWNER_NUMBER', label: 'Owner number', desc: 'Your WhatsApp number — also used as PHONE_NUMBER (type it once)', required: true },
+    { key: 'prefix', env: 'PREFIX', label: 'Prefix', desc: 'Command prefix', default: '.' },
+    { key: 'botName', env: 'BOT_NAME', label: 'Bot name', desc: 'Name shown in banners and bios', default: 'Bera AI' },
+    { key: 'ownerName', env: 'OWNER_NAME', label: 'Owner name', desc: 'Your name', default: 'Bera' },
+    { key: 'timezone', env: 'BOT_TIMEZONE', label: 'Timezone', desc: 'IANA timezone for times and reminders', default: 'Africa/Nairobi' },
+    { key: 'language', env: 'BOT_LANG', label: 'Language', desc: 'Bot language (en / sw)', default: 'en' },
+]
+
+// AI keys from the deploy form. Env-only: never stored in the DB, never
+// displayed. `.settings` reports only whether each one is set.
+const SECRET_FIELDS = [
+    { env: 'GROQ_API_KEY', label: 'Groq API key' },
+    { env: 'GEMINI_API_KEY', label: 'Gemini API key' },
+    { env: 'OPENAI_API_KEY', label: 'OpenAI API key' },
+    { env: 'OPENROUTER_API_KEY', label: 'OpenRouter API key' },
+    { env: 'NICK_API', label: 'Nick API endpoint' },
+    { env: 'NICK_API_KEY', label: 'Nick API key' },
+    { env: 'GITHUB_TOKEN', label: 'GitHub token' },
 ]
 
 // Extra names .settings accepts for each toggle (besides key, env and
@@ -58,23 +95,22 @@ const TOGGLES = [
 const ALIASES = {
     autoStatusView: ['statusview', 'autoview', 'status view', 'view'],
     autoStatusLike: ['statuslike', 'autolike', 'status like', 'like'],
-    chatbera: ['chatbera ai', 'ai replies'],
-    chatberaGroups: ['chatbera groups', 'chatbera group', 'groups'],
-    allowViewOnceRecovery: ['viewonce', 'view-once', 'vv'],
-    allowDeletedRecovery: ['deleted', 'deletedrecovery', 'deleted recovery', 'delwatch'],
-    antideleteDefault: ['antidelete', 'anti-delete', 'antidel'],
-    antieditDefault: ['antiedit', 'anti-edit'],
-    autobio: ['bio', 'autobio rotation'],
     autoTyping: ['typing', 'autotyping'],
+    autobio: ['bio', 'autobio rotation'],
     autoread: ['read', 'auto-read'],
-    autoReplyEnabled: ['autoreply', 'auto-reply', 'away'],
+    antiCall: ['anticall', 'blockcall', 'rejectcall', 'nocall', 'anti-call'],
+    chatbera: ['chatbera ai', 'ai replies', 'ai'],
+    noPrefix: ['noprefix', 'no-prefix'],
+    publicMode: ['publicmode', 'public', 'mode', 'botmode'],
+    allowViewOnceRecovery: ['viewonce', 'view-once', 'vv', 'viewonce recovery'],
 }
 
 const toggleByKey = key => TOGGLES.find(t => t.key === key) || null
+const identityByKey = key => IDENTITY_FIELDS.find(f => f.key === key) || null
 
 // Match a user-supplied name against key, env var, command or alias.
 // Case/space/dash/underscore-insensitive, so `.settings statusview off`,
-// `.settings BERA_STATUS_VIEW off` and `.settings viewonce on` all work.
+// `.settings AUTO_STATUS_VIEW off` and `.settings viewonce on` all work.
 const normalizeName = name => String(name || '').trim().toLowerCase().replace(/[\s_-]+/g, '')
 const findToggle = name => {
     const n = normalizeName(name)
@@ -84,6 +120,15 @@ const findToggle = name => {
         normalizeName(t.env) === n ||
         normalizeName(t.command) === n ||
         (ALIASES[t.key] || []).some(a => normalizeName(a) === n)
+    ) || null
+}
+const findIdentity = name => {
+    const n = normalizeName(name)
+    if (!n) return null
+    return IDENTITY_FIELDS.find(f =>
+        normalizeName(f.key) === n ||
+        normalizeName(f.env) === n ||
+        normalizeName(f.label) === n
     ) || null
 }
 
@@ -107,13 +152,15 @@ const getToggle = (data, key) => {
     const chatbera = (data && data.chatbera) || {}
     switch (key) {
         case 'chatbera': return chatbera.globalEnabled === undefined ? toggle.default : Boolean(chatbera.globalEnabled)
-        case 'chatberaGroups': return chatbera.groupEnabled === undefined ? toggle.default : Boolean(chatbera.groupEnabled)
+        case 'publicMode': return settings.mode === undefined ? toggle.default : settings.mode === 'public'
         case 'autoTyping': {
-            // Legacy lowercase alias: an old Handler intent wrote
-            // settings.autotyping. Honour it only while the canonical
-            // key is unset, so the two can never fight.
             if (settings.autoTyping !== undefined) return Boolean(settings.autoTyping)
             if (settings.autotyping !== undefined) return Boolean(settings.autotyping)
+            return toggle.default
+        }
+        case 'antiCall': {
+            if (settings.antiCall !== undefined) return Boolean(settings.antiCall)
+            if (settings.anticall !== undefined) return Boolean(settings.anticall)
             return toggle.default
         }
         default: return settings[key] === undefined ? toggle.default : Boolean(settings[key])
@@ -121,21 +168,34 @@ const getToggle = (data, key) => {
 }
 
 // Write a toggle's value into db data (does not persist — caller runs
-// db.write()). Returns the previous value. Writing autoTyping clears the
-// legacy lowercase alias.
+// db.write()). Returns the previous value. Writing autoTyping / antiCall
+// clears the legacy lowercase alias.
 const setToggle = (data, key, value) => {
     const toggle = toggleByKey(key)
     if (!toggle) throw new Error(`Unknown toggle: ${key}`)
     const bool = Boolean(value)
     const prev = getToggle(data, key)
     if (key === 'chatbera') chatberaOf(data).globalEnabled = bool
-    else if (key === 'chatberaGroups') chatberaOf(data).groupEnabled = bool
+    else if (key === 'publicMode') settingsOf(data).mode = bool ? 'public' : 'private'
     else {
         const settings = settingsOf(data)
         settings[key] = bool
         if (key === 'autoTyping') delete settings.autotyping
+        if (key === 'antiCall') delete settings.anticall
     }
     return prev
+}
+
+// True when the toggle has an explicit value stored (as opposed to just
+// falling back to its default).
+const isToggleSet = (data, key) => {
+    const settings = (data && data.settings) || {}
+    const chatbera = (data && data.chatbera) || {}
+    if (key === 'chatbera') return chatbera.globalEnabled !== undefined
+    if (key === 'publicMode') return settings.mode !== undefined
+    if (key === 'autoTyping') return settings.autoTyping !== undefined || settings.autotyping !== undefined
+    if (key === 'antiCall') return settings.antiCall !== undefined || settings.anticall !== undefined
+    return settings[key] !== undefined
 }
 
 // Seed toggles from env vars, but only where the key is currently
@@ -153,16 +213,50 @@ const applyEnvDefaults = (data, env = process.env) => {
     return filled
 }
 
-// True when the toggle has an explicit value stored (as opposed to just
-// falling back to its default).
-const isToggleSet = (data, key) => {
-    const settings = (data && data.settings) || {}
-    const chatbera = (data && data.chatbera) || {}
-    if (key === 'chatbera') return chatbera.globalEnabled !== undefined
-    if (key === 'chatberaGroups') return chatbera.groupEnabled !== undefined
-    if (key === 'autoTyping') return settings.autoTyping !== undefined || settings.autotyping !== undefined
-    return settings[key] !== undefined
+// Identity values: a stored value counts as set only when it is a
+// non-empty string — a missing key or '' means "never configured".
+const isIdentitySet = (data, key) => {
+    const v = (data && data.settings || {})[key]
+    return v !== undefined && v !== null && String(v).trim() !== ''
 }
+
+const getIdentity = (data, key) => {
+    const field = identityByKey(key)
+    if (!field) return undefined
+    const stored = (data && data.settings || {})[key]
+    if (isIdentitySet(data, key)) return String(stored)
+    return field.default
+}
+
+const setIdentity = (data, key, value) => {
+    const field = identityByKey(key)
+    if (!field) throw new Error(`Unknown identity field: ${key}`)
+    const prev = getIdentity(data, key)
+    settingsOf(data)[key] = String(value ?? '').trim()
+    return prev
+}
+
+// Seed identity fields from env vars, only where nothing non-empty is
+// stored yet. Returns the list of keys that were filled.
+const seedIdentityFromEnv = (data, env = process.env) => {
+    const filled = []
+    for (const field of IDENTITY_FIELDS) {
+        if (isIdentitySet(data, field.key)) continue
+        const fromEnv = String(env?.[field.env] || '').trim()
+        if (!fromEnv) continue
+        settingsOf(data)[field.key] = fromEnv
+        filled.push(field.key)
+    }
+    return filled
+}
+
+// Seed everything the deploy form provides: toggles + identity. Secrets
+// are deliberately NOT seeded — they stay env-only. Returns
+// { toggles: [...], identity: [...] }.
+const seedFromEnv = (data, env = process.env) => ({
+    toggles: applyEnvDefaults(data, env),
+    identity: seedIdentityFromEnv(data, env),
+})
 
 // Restore every toggle to its shipped default (explicitly stored, so a
 // stale env-derived value does not come back on the next boot).
@@ -180,19 +274,23 @@ const parseOnOff = arg => {
     return null
 }
 
+// Presence of each secret in env — values never leave this function.
+const secretStatus = (env = process.env) =>
+    SECRET_FIELDS.map(f => ({ env: f.env, label: f.label, set: String(env?.[f.env] || '').trim() !== '' }))
+
 // ── Group guards ────────────────────────────────────────────────────────────
 // Effective on/off for a per-group guard (antidelete / antiedit) in one
-// group. Precedence, most specific first:
+// group. There is NO bot-wide default toggle for these — they stay
+// per-group only. Precedence, most specific first:
 //   1. settings[`antidelete_<chat>`] / [`antiedit_<chat>`] (legacy per-chat key)
 //   2. db.data.groups[chat].antidelete / .antiedit (persisted per-group value)
 //   3. in-memory global.beraGroupSettings[chat] (Plugins/grouptools mirror)
-//   4. settings.antideleteDefault / antieditDefault (bot-wide group default)
-//   5. false
+//   4. false
 // `stores` is { settings, groups, inMemory } so the logic is pure and
 // testable; Handler passes the live stores.
 const GROUP_GUARD_KEYS = {
-    antidelete: { perChat: 'antidelete', defaultKey: 'antideleteDefault' },
-    antiedit: { perChat: 'antiedit', defaultKey: 'antieditDefault' },
+    antidelete: { perChat: 'antidelete' },
+    antiedit: { perChat: 'antiedit' },
 }
 
 const groupGuardEnabled = (stores, chat, key) => {
@@ -207,21 +305,30 @@ const groupGuardEnabled = (stores, chat, key) => {
     if (groupVal !== undefined) return Boolean(groupVal)
     const memVal = inMemory[chat]?.[guard.perChat]
     if (memVal !== undefined) return Boolean(memVal)
-    if (settings[guard.defaultKey] !== undefined) return Boolean(settings[guard.defaultKey])
     return false
 }
 
 module.exports = {
     TOGGLES,
+    IDENTITY_FIELDS,
+    SECRET_FIELDS,
     ALIASES,
     toggleByKey,
+    identityByKey,
     findToggle,
+    findIdentity,
     getToggle,
     setToggle,
     isToggleSet,
     applyEnvDefaults,
+    getIdentity,
+    setIdentity,
+    isIdentitySet,
+    seedIdentityFromEnv,
+    seedFromEnv,
     resetToggles,
     parseOnOff,
     parseEnvBool,
+    secretStatus,
     groupGuardEnabled,
 }

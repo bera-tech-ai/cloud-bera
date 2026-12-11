@@ -1,5 +1,6 @@
 // Plugins/buttons.js — Interactive button-powered commands (atassa-style sendButtons)
 const { sendButtons } = require('gifted-btns')
+const { getToggle } = require('../Library/lib/bot-settings')
 const { getBtnMode }  = require('../Library/actions/btnmode')
 
 const handle = {}
@@ -178,11 +179,11 @@ handle.all = async (m, { conn, command, args, prefix, reply, isOwner, isAdmin, i
           const settingsText =
               '🤖 *ChatBera AI:*  ' + on(cfg.chatberaEnabled) + '\n' +
               '💬 *Chatbot Mode:* ' + on(cfg.chatbot) + '\n' +
-              '👁️ *Status View:*  ' + on(cfg.autoStatusView) + '\n' +
-              '❤️ *Status Like:*  ' + on(cfg.autoStatusLike) + '\n' +
-              '⌨️ *Auto Typing:*  ' + on(cfg.autoTyping ?? cfg.autotyping) + '\n' +
-              '🔑 *No-Prefix:*    ' + on(cfg.noprefix) + '\n' +
-              '🌐 *Bot Mode:*     ' + (cfg.mode || 'public') + '\n\n' +
+              '👁️ *Status View:*  ' + on(getToggle(global.db?.data || {}, 'autoStatusView')) + '\n' +
+              '❤️ *Status Like:*  ' + on(getToggle(global.db?.data || {}, 'autoStatusLike')) + '\n' +
+              '⌨️ *Auto Typing:*  ' + on(getToggle(global.db?.data || {}, 'autoTyping')) + '\n' +
+              '🔑 *No-Prefix:*    ' + on(getToggle(global.db?.data || {}, 'noPrefix')) + '\n' +
+              '🌐 *Bot Mode:*     ' + (getToggle(global.db?.data || {}, 'publicMode') ? 'public' : 'private') + '\n\n' +
               'Tap a button to toggle:'
           return sendButtons(conn, chat, {
               title:  '⚙️ Bot Settings',

@@ -357,7 +357,8 @@ const startBioLoop = (conn) => {
     const applyBio = async () => {
         try {
             const s = global.db?.data?.settings
-            if (!s?.autobio) return
+            const { getToggle } = require('../Library/lib/bot-settings')
+            if (!getToggle(global.db?.data || {}, 'autobio')) return
             const bios = s.bios || []
             if (!bios.length) return
 
@@ -404,19 +405,20 @@ const startBot = async () => {
     ensureConnectionWatchdog()
     await initDb()
 
-    // Unified toggles (Library/lib/bot-settings.js): deploy-time env vars
-    // become the initial settings — applyEnvDefaults only fills keys that
-    // are still undefined, so an owner's saved toggles are never clobbered.
+    // Unified settings (Library/lib/bot-settings.js): deploy-time env vars
+    // become the initial settings — seedFromEnv only fills keys that are
+    // still unset, so an owner's saved toggles are never clobbered.
     // initDb already applies this; the call here is the explicit startup
     // step so a future initDb change cannot silently drop it.
     try {
-        const { applyEnvDefaults } = require('../Library/lib/bot-settings')
-        const filled = applyEnvDefaults(global.db.data, process.env)
-        if (filled.length) {
+        const { seedFromEnv } = require('../Library/lib/bot-settings')
+        const filled = seedFromEnv(global.db.data, process.env)
+        const allFilled = [...filled.toggles, ...filled.identity]
+        if (allFilled.length) {
             await global.db.write()
-            console.log(`[BOT] Seeded toggle defaults from env: ${filled.join(', ')}`)
+            console.log(`[BOT] Seeded settings from env: ${allFilled.join(', ')}`)
         }
-    } catch (error) { console.error('[BOT] Could not apply env toggle defaults:', error.message) }
+    } catch (error) { console.error('[BOT] Could not apply env settings defaults:', error.message) }
 
     // Restore confirmation tokens staged before a restart. Expired entries
     // are pruned on load, so a token never comes back to life after its TTL.
@@ -782,9 +784,10 @@ const startBot = async () => {
                 continue
             }
             console.log(`[INBOUND] type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
-            // Auto status view
+            // Auto status view (default ON — see Library/lib/bot-settings.js)
             if (msg.key?.remoteJid === 'status@broadcast') {
-                if (global.db?.data?.settings?.autoStatusView) {
+                const { getToggle } = require('../Library/lib/bot-settings')
+                if (getToggle(global.db?.data || {}, 'autoStatusView')) {
                     conn.readMessages([msg.key]).catch(() => {})
                 }
                 continue
@@ -835,9 +838,11 @@ const startBot = async () => {
     })
 
     // ── Anti-Call: auto-reject all incoming calls ──────────────────────────
+    // Guarded by the ANTI_CALL toggle (Library/lib/bot-settings.js); the
+    // legacy lowercase settings.anticall key is honoured as a fallback.
     conn.ev.on('call', async (callEvents) => {
-        const anticallOn = global.db?.data?.settings?.anticall
-        if (!anticallOn) return
+        const { getToggle } = require('../Library/lib/bot-settings')
+        if (!getToggle(global.db?.data || {}, 'antiCall')) return
         for (const callEvent of callEvents) {
             if (callEvent.status !== 'offer') continue
             try {

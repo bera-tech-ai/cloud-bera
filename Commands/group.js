@@ -1,5 +1,6 @@
 const fs = require('fs')
 const config = require('../Config')
+const { setToggle } = require('../Library/lib/bot-settings')
 
 const HIJACK_DESCS = [
     `😈 This group has been officially acquired by Bera AI — Bera Tech's most dangerous bot. All former admins have been retired. Resistance is futile. 🤖`,
@@ -687,7 +688,7 @@ const handle = async (m, { conn, text, reply, prefix, command, sender, chat, isO
         let val = text?.toLowerCase()
         if (!val || !['on', 'off'].includes(val)) return reply(`Usage: ${prefix}anticall on/off`)
         if (!global.db.data.settings) global.db.data.settings = {}
-        global.db.data.settings.anticall = val === 'on'
+        setToggle(global.db.data, 'antiCall', val === 'on')
         await global.db.write()
         return reply(val === 'on'
             ? '✅ *Anti-Call ON* — All incoming calls will be automatically rejected.'

@@ -45,21 +45,18 @@ const defaultData = {
     projects: {},
     projectSupport: { projects: {}, cases: {}, activeByUser: {}, activeByChat: {} },
     deployments: {},
-    chatbera: { globalEnabled: false, enabled: {}, groupEnabled: false, languagePreferences: {}, voiceReplies: {} },
+    chatbera: { enabled: {}, languagePreferences: {}, voiceReplies: {} },
     audit: [],
     keys: {},
     settings: {
-        autoread: false,
-        autobio: false,
-        autoStatusView: true,
-        autoStatusLike: false,
-        autoTyping: true,
-        allowViewOnceRecovery: false,
-        allowDeletedRecovery: false,
-        antideleteDefault: false,
-        antieditDefault: false,
-        autoReplyEnabled: false,
-        noPrefix: false,
+        // NOTE: toggle defaults live in Library/lib/bot-settings.js, NOT
+        // here. A toggle key that is undefined in the DB reads its module
+        // default — and only an undefined key can be seeded from a
+        // deploy-time env var. Putting shipped defaults here would make
+        // every key "set", so env seeding could never take effect on a
+        // fresh install and initDb would have to force values (the old
+        // bug: autoStatusView/autoTyping forced true on every boot).
+        // Identity fields seeded from env land here too (see seedFromEnv).
         welcome: false,
         prefix: '',
         autoReplies: {},
@@ -336,19 +333,21 @@ const initDb = async () => {
     _db = low(adapter)
     _db.defaults(defaultData).write()
     await initPostgres()
-    // Unified toggles (Library/lib/bot-settings.js): deploy-time env vars
-    // seed keys that are still undefined — never force a value here. (The
-    // old code forced autoStatusView/autoTyping to true on EVERY boot,
-    // silently clobbering the owner's toggles and any deploy-time env.)
+    // Unified settings (Library/lib/bot-settings.js): deploy-time env vars
+    // seed toggles + identity fields that are still unset — never force a
+    // value here. (The old code forced autoStatusView/autoTyping to true
+    // on EVERY boot, silently clobbering the owner's toggles and any
+    // deploy-time env.)
     try {
-        const { applyEnvDefaults } = require('../Library/lib/bot-settings')
-        const filled = applyEnvDefaults(_db.getState(), process.env)
-        if (filled.length) {
+        const { seedFromEnv } = require('../Library/lib/bot-settings')
+        const filled = seedFromEnv(_db.getState(), process.env)
+        const allFilled = [...filled.toggles, ...filled.identity]
+        if (allFilled.length) {
             writeState()
-            console.log(`[DB] Seeded toggle defaults from env: ${filled.join(', ')}`)
+            console.log(`[DB] Seeded settings from env: ${allFilled.join(', ')}`)
         }
     } catch (error) {
-        console.error('[DB] Could not apply env toggle defaults:', error.message)
+        console.error('[DB] Could not apply env settings defaults:', error.message)
     }
 
     global.db = {

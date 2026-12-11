@@ -1,15 +1,17 @@
 'use strict'
 
-// Unified bot settings toggles (Library/lib/bot-settings.js +
-// Plugins/settings.js + Plugins/grouptools.js persistence):
-//  - every toggle has a shipped default, readable via getToggle
-//  - applyEnvDefaults only fills keys that are still undefined — a saved
-//    value (or a deploy-time env on a later boot) is never clobbered
-//  - chatbera toggles map to db.data.chatbera, not settings
-//  - the legacy lowercase `autotyping` key is still honoured as a read
-//    fallback, and setToggle clears it
-//  - group guards fall back per-group → DB group → in-memory →
-//    bot-wide default → false
+// Unified bot settings (Library/lib/bot-settings.js + Plugins/settings.js
+// + Plugins/grouptools.js persistence), per the approved BeraHost deploy
+// form design (2026-12-11):
+//  - 10 toggles with deploy-form env names (AUTO_STATUS_VIEW etc., NOT
+//    BERA_*); CHATBERA defaults true, PUBLIC_MODE maps to settings.mode
+//  - env seeds toggles + identity on first boot only, and only where the
+//    DB has no value — a toggled or seeded value is never overwritten
+//  - defaults live in the module, not in Database defaultData, so a fresh
+//    install can still be seeded from env
+//  - secrets (AI keys) are env-only: never stored, never displayed
+//  - anti-delete / anti-edit have NO global toggle: per-group only,
+//    persisted into db.data.groups[chat]
 //  - .settings lists / flips / resets through the module, owner-only
 //  - grouptools guard toggles persist into db.data.groups[chat]
 
@@ -17,7 +19,13 @@ const { test, after } = require('node:test')
 const assert = require('node:assert/strict')
 
 const botSettings = require('../Library/lib/bot-settings')
-const { TOGGLES, getToggle, setToggle, isToggleSet, applyEnvDefaults, resetToggles, parseOnOff, findToggle, groupGuardEnabled } = botSettings
+const {
+    TOGGLES, IDENTITY_FIELDS, SECRET_FIELDS,
+    getToggle, setToggle, isToggleSet,
+    applyEnvDefaults, resetToggles, parseOnOff, findToggle, findIdentity,
+    getIdentity, setIdentity, isIdentitySet,
+    seedIdentityFromEnv, seedFromEnv, secretStatus, groupGuardEnabled,
+} = botSettings
 
 const stubDb = (data = { settings: {}, chatbera: {}, groups: {} }) => {
     const db = { data, writes: 0 }
@@ -27,6 +35,37 @@ const stubDb = (data = { settings: {}, chatbera: {}, groups: {} }) => {
 
 after(() => { delete global.db; delete global.beraGroupSettings })
 
+// ── Toggle list matches the approved deploy form ────────────────────────────
+
+test('toggle list is exactly the 10 approved deploy-form toggles', () => {
+    assert.deepEqual(
+        TOGGLES.map(t => [t.key, t.env, t.default]),
+        [
+            ['autoStatusView', 'AUTO_STATUS_VIEW', true],
+            ['autoStatusLike', 'AUTO_STATUS_LIKE', false],
+            ['autoTyping', 'AUTO_TYPING', true],
+            ['autobio', 'AUTO_BIO', false],
+            ['autoread', 'AUTO_READ', false],
+            ['antiCall', 'ANTI_CALL', false],
+            ['chatbera', 'CHATBERA', true],
+            ['noPrefix', 'NO_PREFIX', false],
+            ['publicMode', 'PUBLIC_MODE', false],
+            ['allowViewOnceRecovery', 'VIEWONCE_RECOVERY', false],
+        ]
+    )
+    assert.ok(!TOGGLES.some(t => t.env.startsWith('BERA_')), 'no BERA_* env names')
+    assert.ok(!TOGGLES.some(t => t.key.includes('antidelete') || t.key.includes('antiedit')),
+        'no global anti-delete/anti-edit toggle')
+})
+
+test('identity + secret fields match the approved deploy form', () => {
+    assert.deepEqual(IDENTITY_FIELDS.map(f => f.env),
+        ['OWNER_NUMBER', 'PREFIX', 'BOT_NAME', 'OWNER_NAME', 'BOT_TIMEZONE', 'BOT_LANG'])
+    assert.equal(IDENTITY_FIELDS.find(f => f.key === 'ownerNumber')?.required, true)
+    assert.deepEqual(SECRET_FIELDS.map(f => f.env),
+        ['GROQ_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'NICK_API', 'NICK_API_KEY', 'GITHUB_TOKEN'])
+})
+
 // ── Defaults ────────────────────────────────────────────────────────────────
 
 test('every toggle has a default; getToggle returns it when unset', () => {
@@ -35,10 +74,10 @@ test('every toggle has a default; getToggle returns it when unset', () => {
         assert.equal(getToggle(data, t.key), t.default, `${t.key} default`)
         assert.equal(isToggleSet(data, t.key), false, `${t.key} unset`)
     }
+    assert.equal(getToggle(data, 'chatbera'), true, 'CHATBERA defaults true')
     assert.equal(getToggle(data, 'autoStatusView'), true)
     assert.equal(getToggle(data, 'autoTyping'), true)
-    assert.equal(getToggle(data, 'autoStatusLike'), false)
-    assert.equal(getToggle(data, 'chatbera'), false)
+    assert.equal(getToggle(data, 'publicMode'), false)
     assert.equal(getToggle(data, 'noSuchToggle'), undefined)
 })
 
@@ -51,37 +90,62 @@ test('setToggle writes the key and returns the previous value', () => {
     assert.throws(() => setToggle(data, 'noSuchToggle', true), /Unknown toggle/)
 })
 
+// ── publicMode / noPrefix mappings ──────────────────────────────────────────
+
+test('publicMode maps to settings.mode public/private', () => {
+    const data = { settings: {}, chatbera: {} }
+    assert.equal(getToggle(data, 'publicMode'), false)
+    setToggle(data, 'publicMode', true)
+    assert.equal(data.settings.mode, 'public')
+    assert.equal(getToggle(data, 'publicMode'), true)
+    setToggle(data, 'publicMode', false)
+    assert.equal(data.settings.mode, 'private')
+    // A stored mode string is honoured directly.
+    assert.equal(getToggle({ settings: { mode: 'public' } }, 'publicMode'), true)
+    assert.equal(getToggle({ settings: { mode: 'private' } }, 'publicMode'), false)
+    assert.equal(isToggleSet({ settings: { mode: 'public' } }, 'publicMode'), true)
+})
+
+test('noPrefix maps to settings.noPrefix', () => {
+    const data = { settings: {}, chatbera: {} }
+    setToggle(data, 'noPrefix', true)
+    assert.equal(data.settings.noPrefix, true)
+    assert.equal(getToggle(data, 'noPrefix'), true)
+})
+
 // ── Env defaults only fill undefined keys ───────────────────────────────────
 
 test('applyEnvDefaults seeds undefined keys from env', () => {
     const data = { settings: {}, chatbera: {} }
-    const filled = applyEnvDefaults(data, { BERA_STATUS_VIEW: 'off', BERA_CHATBERA: '1', BERA_AUTOTYPING: 'false' })
-    assert.deepEqual(filled.sort(), ['autoStatusView', 'autoTyping', 'chatbera'].sort())
+    const filled = applyEnvDefaults(data, { AUTO_STATUS_VIEW: 'off', CHATBERA: '0', AUTO_TYPING: 'false', PUBLIC_MODE: 'on' })
+    assert.deepEqual(filled.sort(), ['autoStatusView', 'autoTyping', 'chatbera', 'publicMode'].sort())
     assert.equal(data.settings.autoStatusView, false)
-    assert.equal(data.chatbera.globalEnabled, true)
+    assert.equal(data.chatbera.globalEnabled, false)
     assert.equal(data.settings.autoTyping, false)
+    assert.equal(data.settings.mode, 'public')
     // Keys with no env var stay unset (defaults still read through).
     assert.equal(isToggleSet(data, 'autoStatusLike'), false)
     assert.equal(getToggle(data, 'autoStatusLike'), false)
 })
 
 test('applyEnvDefaults never clobbers a saved value', () => {
-    const data = { settings: { autoStatusView: true, autoTyping: false }, chatbera: { globalEnabled: false } }
-    const filled = applyEnvDefaults(data, { BERA_STATUS_VIEW: 'off', BERA_AUTOTYPING: 'on', BERA_CHATBERA: 'on' })
+    const data = { settings: { autoStatusView: false, autoTyping: true, mode: 'private' }, chatbera: { globalEnabled: true } }
+    const filled = applyEnvDefaults(data, { AUTO_STATUS_VIEW: 'on', AUTO_TYPING: 'off', PUBLIC_MODE: 'on', CHATBERA: 'off' })
     assert.deepEqual(filled, [])
-    assert.equal(data.settings.autoStatusView, true)
-    assert.equal(data.settings.autoTyping, false)
-    assert.equal(data.chatbera.globalEnabled, false)
+    assert.equal(data.settings.autoStatusView, false)
+    assert.equal(data.settings.autoTyping, true)
+    assert.equal(data.settings.mode, 'private')
+    assert.equal(data.chatbera.globalEnabled, true)
 })
 
 test('applyEnvDefaults ignores unparseable env values', () => {
     const data = { settings: {}, chatbera: {} }
-    const filled = applyEnvDefaults(data, { BERA_STATUS_VIEW: 'maybe', BERA_AUTOBIO: '' })
+    const filled = applyEnvDefaults(data, { AUTO_STATUS_VIEW: 'maybe', AUTO_BIO: '' })
     assert.deepEqual(filled, [])
     assert.equal(isToggleSet(data, 'autoStatusView'), false)
 })
 
-// ── parseOnOff / findToggle ─────────────────────────────────────────────────
+// ── parseOnOff / findToggle / findIdentity ─────────────────────────────────
 
 test('parseOnOff accepts on/off variants and rejects the rest', () => {
     for (const v of ['on', 'ON', '1', 'true', 'yes', 'enable']) assert.equal(parseOnOff(v), true, v)
@@ -92,35 +156,41 @@ test('parseOnOff accepts on/off variants and rejects the rest', () => {
 test('findToggle matches key, env var, command and alias', () => {
     assert.equal(findToggle('autoStatusView')?.key, 'autoStatusView')
     assert.equal(findToggle('statusview')?.key, 'autoStatusView')
-    assert.equal(findToggle('BERA_STATUS_LIKE')?.key, 'autoStatusLike')
+    assert.equal(findToggle('AUTO_STATUS_LIKE')?.key, 'autoStatusLike')
     assert.equal(findToggle('.sv')?.key, 'autoStatusView')
     assert.equal(findToggle('viewonce')?.key, 'allowViewOnceRecovery')
-    assert.equal(findToggle('deleted')?.key, 'allowDeletedRecovery')
-    assert.equal(findToggle('antidelete')?.key, 'antideleteDefault')
+    assert.equal(findToggle('anticall')?.key, 'antiCall')
+    assert.equal(findToggle('ANTI_CALL')?.key, 'antiCall')
     assert.equal(findToggle('typing')?.key, 'autoTyping')
     assert.equal(findToggle('chatbera')?.key, 'chatbera')
-    assert.equal(findToggle('groups')?.key, 'chatberaGroups')
+    assert.equal(findToggle('noprefix')?.key, 'noPrefix')
+    assert.equal(findToggle('publicmode')?.key, 'publicMode')
+    assert.equal(findToggle('mode')?.key, 'publicMode')
     assert.equal(findToggle('nope'), null)
     assert.equal(findToggle(''), null)
 })
 
-// ── chatbera mapping ────────────────────────────────────────────────────────
-
-test('chatbera toggles live under db.data.chatbera, not settings', () => {
-    const data = { settings: {}, chatbera: {} }
-    setToggle(data, 'chatbera', true)
-    setToggle(data, 'chatberaGroups', true)
-    assert.equal(data.chatbera.globalEnabled, true)
-    assert.equal(data.chatbera.groupEnabled, true)
-    assert.equal(data.settings.chatbera, undefined)
-    assert.equal(data.settings.chatberaGroups, undefined)
-    assert.equal(getToggle(data, 'chatbera'), true)
-    assert.equal(getToggle(data, 'chatberaGroups'), true)
-    setToggle(data, 'chatbera', false)
-    assert.equal(data.chatbera.globalEnabled, false)
+test('findIdentity matches key, env var and label', () => {
+    assert.equal(findIdentity('prefix')?.key, 'prefix')
+    assert.equal(findIdentity('PREFIX')?.key, 'prefix')
+    assert.equal(findIdentity('OWNER_NUMBER')?.key, 'ownerNumber')
+    assert.equal(findIdentity('BOT_LANG')?.key, 'language')
+    assert.equal(findIdentity('nope'), null)
 })
 
-// ── autoTyping legacy alias ─────────────────────────────────────────────────
+// ── chatbera mapping ────────────────────────────────────────────────────────
+
+test('chatbera toggle lives under db.data.chatbera, not settings', () => {
+    const data = { settings: {}, chatbera: {} }
+    setToggle(data, 'chatbera', false)
+    assert.equal(data.chatbera.globalEnabled, false)
+    assert.equal(data.settings.chatbera, undefined)
+    assert.equal(getToggle(data, 'chatbera'), false)
+    setToggle(data, 'chatbera', true)
+    assert.equal(data.chatbera.globalEnabled, true)
+})
+
+// ── Legacy lowercase aliases ────────────────────────────────────────────────
 
 test('autoTyping reads the legacy lowercase autotyping key when canonical is unset', () => {
     const data = { settings: { autotyping: false }, chatbera: {} }
@@ -137,16 +207,85 @@ test('setToggle autoTyping writes the canonical key and clears the alias', () =>
     assert.ok(!('autotyping' in data.settings))
 })
 
+test('antiCall reads the legacy lowercase anticall key when canonical is unset', () => {
+    const data = { settings: { anticall: true }, chatbera: {} }
+    assert.equal(getToggle(data, 'antiCall'), true)
+    assert.equal(isToggleSet(data, 'antiCall'), true)
+    const data2 = { settings: { antiCall: false, anticall: true }, chatbera: {} }
+    assert.equal(getToggle(data2, 'antiCall'), false, 'canonical key wins')
+})
+
+test('setToggle antiCall writes the canonical key and clears the alias', () => {
+    const data = { settings: { anticall: true }, chatbera: {} }
+    setToggle(data, 'antiCall', false)
+    assert.equal(data.settings.antiCall, false)
+    assert.ok(!('anticall' in data.settings))
+})
+
+// ── Identity seeding ────────────────────────────────────────────────────────
+
+test('seedIdentityFromEnv fills missing/empty identity fields from env', () => {
+    const data = { settings: { prefix: '' }, chatbera: {} }
+    const filled = seedIdentityFromEnv(data, { OWNER_NUMBER: '254700000000', PREFIX: '!', BOT_NAME: 'MyBot', BOT_TIMEZONE: 'Europe/London' })
+    assert.deepEqual(filled.sort(), ['botName', 'ownerNumber', 'prefix', 'timezone'].sort())
+    assert.equal(data.settings.ownerNumber, '254700000000')
+    assert.equal(data.settings.prefix, '!')
+    assert.equal(data.settings.botName, 'MyBot')
+    assert.equal(data.settings.timezone, 'Europe/London')
+    // Unset fields still read their module defaults.
+    assert.equal(getIdentity(data, 'language'), 'en')
+    assert.equal(getIdentity(data, 'ownerName'), 'Bera')
+})
+
+test('seedIdentityFromEnv never overwrites a non-empty stored value', () => {
+    const data = { settings: { prefix: '#', botName: 'Kept' }, chatbera: {} }
+    const filled = seedIdentityFromEnv(data, { PREFIX: '!', BOT_NAME: 'Other', OWNER_NUMBER: '254711111111' })
+    assert.deepEqual(filled, ['ownerNumber'])
+    assert.equal(data.settings.prefix, '#')
+    assert.equal(data.settings.botName, 'Kept')
+})
+
+test('seedFromEnv seeds toggles + identity together; secrets are never stored', () => {
+    const data = { settings: {}, chatbera: {} }
+    const filled = seedFromEnv(data, {
+        AUTO_STATUS_LIKE: 'on', CHATBERA: 'off', OWNER_NUMBER: '254700000000',
+        GROQ_API_KEY: 'gsk_live_secret', GITHUB_TOKEN: 'ghp_live_secret',
+    })
+    assert.deepEqual(filled.toggles, ['autoStatusLike', 'chatbera'])
+    assert.deepEqual(filled.identity, ['ownerNumber'])
+    assert.equal(JSON.stringify(data).includes('gsk_live_secret'), false, 'Groq key must not land in DB data')
+    assert.equal(JSON.stringify(data).includes('ghp_live_secret'), false, 'GitHub token must not land in DB data')
+})
+
+test('secretStatus reports presence only, never values', () => {
+    const status = secretStatus({ GROQ_API_KEY: 'gsk_x', GEMINI_API_KEY: '', OPENAI_API_KEY: undefined })
+    assert.equal(status.find(s => s.env === 'GROQ_API_KEY')?.set, true)
+    assert.equal(status.find(s => s.env === 'GEMINI_API_KEY')?.set, false)
+    assert.equal(status.find(s => s.env === 'OPENAI_API_KEY')?.set, false)
+    assert.equal(JSON.stringify(status).includes('gsk_x'), false)
+})
+
+test('setIdentity writes and getIdentity falls back to defaults', () => {
+    const data = { settings: {}, chatbera: {} }
+    assert.equal(getIdentity(data, 'prefix'), '.')
+    setIdentity(data, 'prefix', '!')
+    assert.equal(data.settings.prefix, '!')
+    assert.equal(getIdentity(data, 'prefix'), '!')
+    assert.throws(() => setIdentity(data, 'nope', 'x'), /Unknown identity field/)
+    assert.equal(isIdentitySet(data, 'prefix'), true)
+    assert.equal(isIdentitySet({ settings: { prefix: '' } }, 'prefix'), false, 'empty string counts as unset')
+})
+
 // ── reset ───────────────────────────────────────────────────────────────────
 
 test('resetToggles restores every shipped default', () => {
-    const data = { settings: { autoStatusView: false, autoTyping: false, autobio: true }, chatbera: { globalEnabled: true, groupEnabled: true } }
+    const data = { settings: { autoStatusView: false, autoTyping: false, autobio: true, mode: 'public' }, chatbera: { globalEnabled: false } }
     const reset = resetToggles(data)
     assert.equal(reset.length, TOGGLES.length)
     for (const t of TOGGLES) assert.equal(getToggle(data, t.key), t.default, t.key)
 })
 
-// ── Group guard fallback ────────────────────────────────────────────────────
+// ── Group guard fallback (no global default) ────────────────────────────────
 
 const guardStores = (overrides = {}) => ({
     settings: overrides.settings || {},
@@ -160,29 +299,20 @@ test('groupGuardEnabled defaults to false with nothing set', () => {
     assert.equal(groupGuardEnabled(guardStores(), null, 'antidelete'), false)
 })
 
-test('groupGuardEnabled falls back to the bot-wide default', () => {
-    const stores = guardStores({ settings: { antideleteDefault: true } })
-    assert.equal(groupGuardEnabled(stores, '123@g.us', 'antidelete'), true)
-    assert.equal(groupGuardEnabled(stores, '456@g.us', 'antidelete'), true)
-    assert.equal(groupGuardEnabled(stores, '123@g.us', 'antiedit'), false, 'antiedit default is separate')
-})
-
-test('groupGuardEnabled precedence: per-group beats default, per-chat key beats all', () => {
+test('groupGuardEnabled precedence: per-group beats everything, no global default', () => {
     const chat = '123@g.us'
     const stores = guardStores({
-        settings: { antideleteDefault: true, [`antidelete_${chat}`]: false },
+        settings: { [`antidelete_${chat}`]: false },
         groups: { [chat]: { antidelete: true } },
         inMemory: { [chat]: { antidelete: true } },
     })
     assert.equal(groupGuardEnabled(stores, chat, 'antidelete'), false, 'legacy per-chat settings key wins')
     delete stores.settings[`antidelete_${chat}`]
-    assert.equal(groupGuardEnabled(stores, chat, 'antidelete'), true, 'persisted DB group value wins over in-memory + default')
+    assert.equal(groupGuardEnabled(stores, chat, 'antidelete'), true, 'persisted DB group value wins over in-memory')
     delete stores.groups[chat].antidelete
-    assert.equal(groupGuardEnabled(stores, chat, 'antidelete'), true, 'in-memory mirror wins over default')
+    assert.equal(groupGuardEnabled(stores, chat, 'antidelete'), true, 'in-memory mirror applies')
     delete stores.inMemory[chat].antidelete
-    assert.equal(groupGuardEnabled(stores, chat, 'antidelete'), true, 'default applies when nothing per-group exists')
-    stores.settings.antideleteDefault = false
-    assert.equal(groupGuardEnabled(stores, chat, 'antidelete'), false)
+    assert.equal(groupGuardEnabled(stores, chat, 'antidelete'), false, 'no bot-wide default: off')
 })
 
 // ── .settings plugin ────────────────────────────────────────────────────────
@@ -204,15 +334,20 @@ test('.settings is owner-only', async () => {
     assert.equal(global.db.writes, 0)
 })
 
-test('.settings lists every toggle with state and command', async () => {
-    global.db = stubDb({ settings: { autoStatusView: false }, chatbera: {}, groups: {} })
+test('.settings lists every toggle with state and command, plus identity and key status', async () => {
+    global.db = stubDb({ settings: { autoStatusView: false, ownerNumber: '254700000000' }, chatbera: {}, groups: {} })
     const out = await runSettings([])
     for (const t of TOGGLES) {
         assert.ok(out.includes(t.label), `lists ${t.label}`)
         assert.ok(out.includes(t.command), `lists command for ${t.key}`)
+        assert.ok(out.includes(t.env), `lists env for ${t.key}`)
     }
+    for (const f of IDENTITY_FIELDS) assert.ok(out.includes(f.label), `lists ${f.label}`)
+    for (const f of SECRET_FIELDS) assert.ok(out.includes(f.env), `lists key status for ${f.env}`)
     assert.match(out, /Auto status view:.*OFF/)
-    assert.match(out, /Auto typing indicator:.*ON/)
+    assert.match(out, /ChatBera AI replies:.*ON/, 'chatbera default true shows ON when unset')
+    assert.match(out, /Owner number:.*254700000000/)
+    assert.ok(!out.includes('gsk_'), 'no secret value is ever rendered')
 })
 
 test('.settings <name> on/off flips by alias and persists', async () => {
@@ -224,9 +359,18 @@ test('.settings <name> on/off flips by alias and persists', async () => {
     const out2 = await runSettings(['viewonce', 'on'])
     assert.match(out2, /View-once recovery: ON/)
     assert.equal(global.db.data.settings.allowViewOnceRecovery, true)
-    const out3 = await runSettings(['chatbera', 'on'])
-    assert.match(out3, /ChatBera AI replies: ON/)
-    assert.equal(global.db.data.chatbera.globalEnabled, true)
+    const out3 = await runSettings(['chatbera', 'off'])
+    assert.match(out3, /ChatBera AI replies: OFF/)
+    assert.equal(global.db.data.chatbera.globalEnabled, false)
+    const out4 = await runSettings(['anticall', 'on'])
+    assert.match(out4, /Anti-call: ON/)
+    assert.equal(global.db.data.settings.antiCall, true)
+    const out5 = await runSettings(['publicmode', 'on'])
+    assert.match(out5, /Public mode: ON/)
+    assert.equal(global.db.data.settings.mode, 'public')
+    const out6 = await runSettings(['noprefix', 'on'])
+    assert.match(out6, /No-prefix mode: ON/)
+    assert.equal(global.db.data.settings.noPrefix, true)
 })
 
 test('.settings <name> with no on/off flips the current value', async () => {
@@ -237,6 +381,16 @@ test('.settings <name> with no on/off flips the current value', async () => {
     assert.equal(global.db.data.settings.autobio, false)
 })
 
+test('.settings <identity> <value> sets identity fields', async () => {
+    global.db = stubDb()
+    const out = await runSettings(['prefix', '!'])
+    assert.match(out, /Prefix set to:.*!/)
+    assert.equal(global.db.data.settings.prefix, '!')
+    assert.ok(global.db.writes >= 1)
+    await runSettings(['botname', 'My Bot'])
+    assert.equal(global.db.data.settings.botName, 'My Bot')
+})
+
 test('.settings rejects unknown names and bad on/off values', async () => {
     global.db = stubDb()
     assert.match(await runSettings(['nope', 'on']), /Unknown setting/)
@@ -245,13 +399,15 @@ test('.settings rejects unknown names and bad on/off values', async () => {
     assert.equal(global.db.writes, 0)
 })
 
-test('.settings reset restores defaults and persists', async () => {
-    global.db = stubDb({ settings: { autoStatusView: false, autobio: true }, chatbera: { globalEnabled: true }, groups: {} })
+test('.settings reset restores toggle defaults and persists', async () => {
+    global.db = stubDb({ settings: { autoStatusView: false, autobio: true, mode: 'public', prefix: '#' }, chatbera: { globalEnabled: false }, groups: {} })
     const out = await runSettings(['reset'])
-    assert.match(out, /reset to defaults/)
+    assert.match(out, /defaults restored/)
     assert.equal(global.db.data.settings.autoStatusView, true)
     assert.equal(global.db.data.settings.autobio, false)
-    assert.equal(global.db.data.chatbera.globalEnabled, false)
+    assert.equal(global.db.data.settings.mode, 'private')
+    assert.equal(global.db.data.chatbera.globalEnabled, true)
+    assert.equal(global.db.data.settings.prefix, '#', 'reset leaves identity untouched')
     assert.ok(global.db.writes >= 1)
 })
 
@@ -308,4 +464,24 @@ test('grouptools antilink/antispam/antinsfw persist too', async () => {
     assert.equal(global.db.data.groups[chat].antilink, true)
     assert.equal(global.db.data.groups[chat].antispam, true)
     assert.equal(global.db.data.groups[chat].antinsfw, false)
+})
+
+// ── .anticall command writes through the module ─────────────────────────────
+
+const groupHandle = require('../Commands/group')
+
+test('.anticall on/off writes the canonical antiCall key', async () => {
+    global.db = stubDb({ settings: { anticall: true }, chatbera: {}, groups: {} })
+    const replies = []
+    const chat = '120363000000000000@g.us'
+    const m = { chat, key: { remoteJid: chat }, isGroup: true }
+    await groupHandle(m, {
+        conn: { sendMessage: async () => {} }, text: 'off', args: ['off'],
+        command: 'anticall', prefix: '.', sender: '254700000000@s.whatsapp.net',
+        chat, isOwner: true, reply: async t => { replies.push(String(t)) },
+    })
+    assert.match(replies.join('\n'), /Anti-Call OFF/)
+    assert.equal(global.db.data.settings.antiCall, false)
+    assert.ok(!('anticall' in global.db.data.settings), 'legacy alias cleared')
+    assert.ok(global.db.writes >= 1)
 })

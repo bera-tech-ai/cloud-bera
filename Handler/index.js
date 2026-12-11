@@ -12,7 +12,7 @@ const { assertAccepted, BAILEYS_ACCEPTED_MESSAGE, PIN_ACCEPTED_MESSAGE } = requi
 const referents = require('../Library/lib/referents')
 const agentDispatch = require('../Library/lib/agent-dispatch')
 const { buildCommandMap: buildRegistryMap, RegistryCollisionError } = require('../Library/lib/command-registry')
-const { groupGuardEnabled, getToggle } = require('../Library/lib/bot-settings')
+const { groupGuardEnabled, getToggle, setToggle } = require('../Library/lib/bot-settings')
 
 const delay = (ms) => new Promise(r => setTimeout(r, ms))
 
@@ -978,7 +978,7 @@ const handleMessage = async (conn, rawMsg) => {
                 const _cbPrefs = global.db?.data?.chatbera || {}
                 const groupChatBeraActive = !!m.isGroup
                     && _cbPrefs.groupEnabled === true
-                    && !!(_cbPrefs.globalEnabled || _cbPrefs.enabled?.[m.chat]
+                    && !!(getToggle(global.db?.data || {}, 'chatbera') || _cbPrefs.enabled?.[m.chat]
                         || (m.key?.remoteJidAlt ? _cbPrefs.enabled?.[m.key.remoteJidAlt] : undefined))
                 const heard = await applyVoiceTranscript(m, conn, { isOwner: voiceAuth.isOwner, isSelfChat, groupChatBeraActive })
                 if (heard.status === 'failed') {
@@ -992,7 +992,7 @@ const handleMessage = async (conn, rawMsg) => {
         }
 
         const prefix = getPrefix()
-        const noPrefix = global.db?.data?.settings?.noPrefix || false
+        const noPrefix = getToggle(global.db?.data || {}, 'noPrefix')
         const rawText = m.text?.trim() || ''
 
         // Remember the chat's most recent image so a follow-up question
@@ -1114,7 +1114,7 @@ const handleMessage = async (conn, rawMsg) => {
             // ── ChatBera mode: reply as the owner when activated ──────────────
             // ChatBera: global mode OR per-chat mode
             // Does NOT fire when the agent already handled the message (bera mentioned)
-            const chatberaGlobal = global.db?.data?.chatbera?.globalEnabled
+            const chatberaGlobal = getToggle(global.db?.data || {}, 'chatbera')
             const chatberaChat   = global.db?.data?.chatbera?.enabled?.[chat]
                 || (m.key?.remoteJidAlt ? global.db?.data?.chatbera?.enabled?.[m.key.remoteJidAlt] : undefined)
             const chatberaOn = chatberaGlobal || chatberaChat
@@ -2908,7 +2908,7 @@ const handleMessage = async (conn, rawMsg) => {
                     const mode  = modeM ? modeM[0].toLowerCase() : null
                     if (!mode) { await reply('❓ Say: *Bera set bot mode public* or *private*'); return }
                     if (!global.db.data.settings) global.db.data.settings = {}
-                    global.db.data.settings.mode = mode; await global.db.write()
+                    setToggle(global.db.data, 'publicMode', mode === 'public'); await global.db.write()
                     await react('⚙️')
                     await reply('⚙️ Bot mode set to *' + mode + '*')
                     return
@@ -2918,7 +2918,7 @@ const handleMessage = async (conn, rawMsg) => {
                     if (!isOwner) { await reply('❌ Owner only.'); return }
                     const onOff = /(?:enable|turn\s+on|on)\b/i.test(text)
                     if (!global.db.data.settings) global.db.data.settings = {}
-                    global.db.data.settings.autoTyping = onOff; await global.db.write()
+                    setToggle(global.db.data, 'autoTyping', onOff); await global.db.write()
                     await react(onOff ? '✅' : '❌')
                     await reply('⌨️ Auto-typing ' + (onOff ? '*enabled*' : '*disabled*'))
                     return
@@ -2979,13 +2979,13 @@ const handleMessage = async (conn, rawMsg) => {
                 if (intent === 'ai_on' || intent === 'ai_off' || intent === 'ai_status') {
                     if (!isOwner) { await reply('❌ Owner only.'); return }
                     if (!global.db.data.chatbera) global.db.data.chatbera = {}
-                    if (intent === 'ai_on')  global.db.data.chatbera.globalEnabled = true
-                    if (intent === 'ai_off') global.db.data.chatbera.globalEnabled = false
+                    if (intent === 'ai_on')  setToggle(global.db.data, 'chatbera', true)
+                    if (intent === 'ai_off') setToggle(global.db.data, 'chatbera', false)
                     await global.db.write()
-                    const isOn   = global.db.data.chatbera.globalEnabled || false
+                    const isOn   = getToggle(global.db.data, 'chatbera')
                     const profile = global.db.data.chatbera.profile || {}
                     const msgs   = profile?.myMessages?.length || 412
-                    const mode   = global.db?.data?.settings?.mode || 'public'
+                    const mode   = getToggle(global.db?.data || {}, 'publicMode') ? 'public' : 'private'
                     const bar    = isOn ? '▓▓▓▓▓▓▓▓▓▓' : '░░░░░░░░░░'
                     await reply(
                         '╭══〘 *🤖 BERA AI MODE* 〙═⊷\n' +
@@ -4434,7 +4434,7 @@ const handleMessage = async (conn, rawMsg) => {
 
                           // AI / Chatbera
                           lines += '┃ *🤖 AI Auto-reply*\n'
-                          lines += '┃  Global: ' + bool(ai.globalEnabled) + '\n'
+                          lines += '┃  Global: ' + bool(getToggle(global.db?.data || {}, 'chatbera')) + '\n'
                           if (isGroup) {
                               lines += '┃  This group: ' + bool(gData.chatbera) + '\n'
                           } else {

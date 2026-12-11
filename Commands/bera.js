@@ -1532,12 +1532,12 @@ Start immediately with the code — no lengthy intro.`
         const wantsPrivate = /private/i.test(text)
         const wantsPublic  = /public/i.test(text)
         if (!wantsPrivate && !wantsPublic) {
-            const cur = global.db?.data?.settings?.mode || 'public'
+            const cur = getToggle(global.db?.data || {}, 'publicMode') ? 'public' : 'private'
             return reply(`⚙️ *Bot Mode*\n\nCurrent: *${cur}*\n\nSay:\n• _"Bera set mode to private"_ — only you can use the bot\n• _"Bera set mode to public"_ — everyone can use the bot`)
         }
         if (!global.db.data.settings) global.db.data.settings = {}
         const newMode = wantsPrivate ? 'private' : 'public'
-        global.db.data.settings.mode = newMode
+        setToggle(global.db.data, 'publicMode', newMode === 'public')
         await global.db.write()
         const icon = newMode === 'private' ? '🔒' : '🌐'
         return reply(`${icon} *Bot mode set to ${newMode}!*\n\n${newMode === 'private' ? '🔒 Only you (owner) can now use the bot.' : '🌐 Everyone can now use the bot.'}`)
@@ -1553,8 +1553,8 @@ Start immediately with the code — no lengthy intro.`
             return reply(
                 '╭══〘 *📊 STATUS SETTINGS* 〙═⊷\n' +
                 '┃\n' +
-                '┃ 👁️ Auto View: *' + (s.autoStatusView ? 'ON ✅' : 'OFF ❌') + '*\n' +
-                '┃ ❤️  Auto Like: *' + (s.autoStatusLike ? 'ON ✅' : 'OFF ❌') + '*\n' +
+                '┃ 👁️ Auto View: *' + (getToggle(global.db.data, 'autoStatusView') ? 'ON ✅' : 'OFF ❌') + '*\n' +
+                '┃ ❤️  Auto Like: *' + (getToggle(global.db.data, 'autoStatusLike') ? 'ON ✅' : 'OFF ❌') + '*\n' +
                 '┃\n' +
                 '┃ Say:\n' +
                 '┃ • _"Bera enable auto status view"_\n' +
@@ -2068,7 +2068,7 @@ Start immediately with the code — no lengthy intro.`
                 if (!isOwner) return reply(`❌ Owner only.`)
                 if (!global.db.data.settings) global.db.data.settings = {}
                 const mode = p.mode || ((/private/i.test(text)) ? 'private' : 'public')
-                global.db.data.settings.mode = mode
+                setToggle(global.db.data, 'publicMode', mode === 'public')
                 await global.db.write()
                 return reply(`${mode === 'private' ? '🔒' : '🌐'} *Bot mode set to ${mode}!*\n${mode === 'private' ? 'Only you can use the bot now.' : 'Everyone can use the bot now.'}`)
             }

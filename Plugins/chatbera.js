@@ -34,7 +34,7 @@ const handle = async (m, { conn, command, args, prefix, reply, isOwner } = {}) =
         if (!arg || arg === 'status') {
             const isOn    = getToggle(global.db.data, 'chatbera')
             const perChatCount = Object.keys(global.db?.data?.chatbera?.enabled || {}).length
-            const groupOn    = getToggle(global.db.data, 'chatberaGroups')
+            const groupOn    = global.db?.data?.chatbera?.groupEnabled || false
             const profile = global.db?.data?.chatbera?.profile || {}
             const msgs    = profile?.myMessages?.length || 412
             const mode    = global.db?.data?.settings?.mode || 'public'
@@ -108,7 +108,7 @@ const handle = async (m, { conn, command, args, prefix, reply, isOwner } = {}) =
             return reply(
                 '╭══〘 *🎭 CHATBERA — THIS CHAT* 〙═⊷\n' +
                 '┃ Now replying as you in: *' + label + '*\n' +
-                '┃ Global ChatBera stays ' + (store.globalEnabled ? 'ON' : 'OFF') + '.' + groupNote + '\n' +
+                '┃ Global ChatBera stays ' + (getToggle(global.db.data, 'chatbera') ? 'ON' : 'OFF') + '.' + groupNote + '\n' +
                 '┃ Turn off here: *' + prefix + 'chatbera here off*\n' +
                 '╰══════════════════⊷'
             )
@@ -119,7 +119,7 @@ const handle = async (m, { conn, command, args, prefix, reply, isOwner } = {}) =
             const store = global.db.data.chatbera
             const sub = args[1]?.toLowerCase()
             if (sub === 'on' || sub === 'off') {
-                setToggle(global.db.data, 'chatberaGroups', sub === 'on')
+                store.groupEnabled = sub === 'on'
                 await global.db.write()
                 return reply(
                     '╭══〘 *🎭 CHATBERA — GROUPS ' + (store.groupEnabled ? 'ON' : 'OFF') + '* 〙═⊷\n' +
@@ -241,12 +241,12 @@ const handleAi = async (m, { args, prefix, reply, isOwner } = {}) => {
     if (!isOwner) return reply('\u274C Owner only.')
     const arg = (args[0] || '').toLowerCase()
     if (!global.db.data.chatbera) global.db.data.chatbera = {}
-    if (arg === 'on')  { global.db.data.chatbera.globalEnabled = true;  await global.db.write() }
-    if (arg === 'off') { global.db.data.chatbera.globalEnabled = false; await global.db.write() }
-    const isOn   = global.db.data.chatbera.globalEnabled || false
+    if (arg === 'on')  { setToggle(global.db.data, 'chatbera', true);  await global.db.write() }
+    if (arg === 'off') { setToggle(global.db.data, 'chatbera', false); await global.db.write() }
+    const isOn   = getToggle(global.db.data, 'chatbera')
     const profile = global.db.data.chatbera.profile || {}
     const msgs   = profile && profile.myMessages && profile.myMessages.length || 412
-    const mode   = global.db && global.db.data && global.db.data.settings && global.db.data.settings.mode || 'public'
+    const mode   = getToggle(global.db?.data || {}, 'publicMode') ? 'public' : 'private'
     const bar    = isOn ? '\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593' : '\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591'
     return reply(
         '\u256d\u2550\u2550\u300a *\u{1F916} BERA AI MODE* \u300b\u2550\u27B7\n' +
