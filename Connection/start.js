@@ -404,6 +404,20 @@ const startBot = async () => {
     ensureConnectionWatchdog()
     await initDb()
 
+    // Unified toggles (Library/lib/bot-settings.js): deploy-time env vars
+    // become the initial settings — applyEnvDefaults only fills keys that
+    // are still undefined, so an owner's saved toggles are never clobbered.
+    // initDb already applies this; the call here is the explicit startup
+    // step so a future initDb change cannot silently drop it.
+    try {
+        const { applyEnvDefaults } = require('../Library/lib/bot-settings')
+        const filled = applyEnvDefaults(global.db.data, process.env)
+        if (filled.length) {
+            await global.db.write()
+            console.log(`[BOT] Seeded toggle defaults from env: ${filled.join(', ')}`)
+        }
+    } catch (error) { console.error('[BOT] Could not apply env toggle defaults:', error.message) }
+
     // Restore confirmation tokens staged before a restart. Expired entries
     // are pruned on load, so a token never comes back to life after its TTL.
     try {

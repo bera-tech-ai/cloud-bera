@@ -12,6 +12,7 @@ const { assertAccepted, BAILEYS_ACCEPTED_MESSAGE, PIN_ACCEPTED_MESSAGE } = requi
 const referents = require('../Library/lib/referents')
 const agentDispatch = require('../Library/lib/agent-dispatch')
 const { buildCommandMap: buildRegistryMap, RegistryCollisionError } = require('../Library/lib/command-registry')
+const { groupGuardEnabled, getToggle } = require('../Library/lib/bot-settings')
 
 const delay = (ms) => new Promise(r => setTimeout(r, ms))
 
@@ -509,9 +510,11 @@ const handleAntiDelete = async (conn, deleteEvent) => {
             const chat  = key.remoteJid
             const msgId = key.id
             if (!chat || !msgId) continue
-            const antidelOn = global.db?.data?.settings?.[`antidelete_${chat}`]
-                || global.db?.data?.groups?.[chat]?.antidelete
-                || global.beraGroupSettings?.[chat]?.antidelete
+            const antidelOn = groupGuardEnabled({
+                settings: global.db?.data?.settings,
+                groups: global.db?.data?.groups,
+                inMemory: global.beraGroupSettings,
+            }, chat, 'antidelete')
             if (!antidelOn) continue
             const cached = _deletedMsgCache.get(msgId)
             if (!cached) continue
@@ -549,8 +552,11 @@ const handleAntiEdit = async (conn, updateEvent) => {
         for (const update of updates) {
             const chat = update?.key?.remoteJid
             if (!chat) continue
-            const antieditOn = global.db?.data?.settings?.[`antiedit_${chat}`]
-                || global.db?.data?.groups?.[chat]?.antiedit
+            const antieditOn = groupGuardEnabled({
+                settings: global.db?.data?.settings,
+                groups: global.db?.data?.groups,
+                inMemory: global.beraGroupSettings,
+            }, chat, 'antiedit')
             if (!antieditOn) continue
             const editContent = update?.update?.message?.editedMessage || update?.message?.editedMessage
             if (!editContent) continue
@@ -2912,7 +2918,7 @@ const handleMessage = async (conn, rawMsg) => {
                     if (!isOwner) { await reply('❌ Owner only.'); return }
                     const onOff = /(?:enable|turn\s+on|on)\b/i.test(text)
                     if (!global.db.data.settings) global.db.data.settings = {}
-                    global.db.data.settings.autotyping = onOff; await global.db.write()
+                    global.db.data.settings.autoTyping = onOff; await global.db.write()
                     await react(onOff ? '✅' : '❌')
                     await reply('⌨️ Auto-typing ' + (onOff ? '*enabled*' : '*disabled*'))
                     return
@@ -4646,7 +4652,7 @@ const handleMessage = async (conn, rawMsg) => {
             react: (e) => commandConn.sendMessage(chat, { react: { text: e, key: m.key } }).catch(() => {}),
         }
 
-        if (global.db?.data?.settings?.autoTyping !== false) {
+        if (getToggle(global.db?.data || {}, 'autoTyping')) {
             conn.sendPresenceUpdate('composing', chat).catch(() => {})
         }
 
@@ -4669,7 +4675,7 @@ const handleMessage = async (conn, rawMsg) => {
             console.warn('[HANDLER] No callable found for command:', command)
         }
 
-        if (global.db?.data?.settings?.autoTyping !== false) {
+        if (getToggle(global.db?.data || {}, 'autoTyping')) {
             conn.sendPresenceUpdate('paused', chat).catch(() => {})
         }
 

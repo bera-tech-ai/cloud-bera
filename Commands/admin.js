@@ -2,6 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const archiver = require('archiver')
 const os = require('os')
+const { setToggle } = require('../Library/lib/bot-settings')
 
 const handle = async (m, { conn, text, reply, react, prefix, command, sender, chat, isOwner, args }) => {
 
@@ -321,7 +322,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         if (!isOwner) return reply(`⛔ Owner only.`)
         const toggle = args[0]?.toLowerCase()
         if (!toggle || !['on', 'off'].includes(toggle)) return reply(`❌ Usage: ${prefix}autostatusview on/off`)
-        global.db.data.settings.autoStatusView = toggle === 'on'
+        setToggle(global.db.data, 'autoStatusView', toggle === 'on')
         await global.db.write()
         return reply(`👁️ Auto status view *${toggle.toUpperCase()}*.\nNick will ${toggle === 'on' ? 'automatically view' : 'no longer view'} all WhatsApp statuses.`)
     }
@@ -330,7 +331,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         if (!isOwner) return reply(`⛔ Owner only.`)
         const toggle = args[0]?.toLowerCase()
         if (!toggle || !['on', 'off'].includes(toggle)) return reply(`❌ Usage: ${prefix}autotyping on/off`)
-        global.db.data.settings.autoTyping = toggle === 'on'
+        setToggle(global.db.data, 'autoTyping', toggle === 'on')
         await global.db.write()
         return reply(`⌨️ Auto typing indicator *${toggle.toUpperCase()}*.\nNick will ${toggle === 'on' ? 'show typing...' : 'no longer show typing...'} while processing commands.`)
     }
@@ -339,7 +340,7 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         if (!isOwner) return reply(`⛔ Owner only.`)
         const toggle = args[0]?.toLowerCase()
         if (!toggle || !['on', 'off'].includes(toggle)) return reply(`❌ Usage: ${prefix}autobio on/off`)
-        global.db.data.settings.autobio = toggle === 'on'
+        setToggle(global.db.data, 'autobio', toggle === 'on')
         await global.db.write()
         const bios = global.db.data.settings.bios || []
         if (toggle === 'on' && !bios.length) return reply(`⚠️ Auto-bio turned ON but no bios set.\n\nAdd bios with:\n${prefix}addbio <text>\n\nVariables: {time} {date} {users} {commands} {botname}`)

@@ -3,6 +3,7 @@
 // 412 messages | Auto-initialises with prebuilt profile
 
 const { parseExport, generateStyleReply, getPrebuiltProfile } = require('../Library/actions/chatbera')
+const { getToggle, setToggle } = require('../Library/lib/bot-settings')
 
 async function ensurePrebuilt() {
     try {
@@ -31,9 +32,9 @@ const handle = async (m, { conn, command, args, prefix, reply, isOwner } = {}) =
         const arg = args[0]?.toLowerCase()
 
         if (!arg || arg === 'status') {
-            const isOn    = global.db?.data?.chatbera?.globalEnabled || false
+            const isOn    = getToggle(global.db.data, 'chatbera')
             const perChatCount = Object.keys(global.db?.data?.chatbera?.enabled || {}).length
-            const groupOn    = global.db?.data?.chatbera?.groupEnabled || false
+            const groupOn    = getToggle(global.db.data, 'chatberaGroups')
             const profile = global.db?.data?.chatbera?.profile || {}
             const msgs    = profile?.myMessages?.length || 412
             const mode    = global.db?.data?.settings?.mode || 'public'
@@ -57,7 +58,7 @@ const handle = async (m, { conn, command, args, prefix, reply, isOwner } = {}) =
 
         if (arg === 'on') {
             if (!global.db.data.chatbera) global.db.data.chatbera = {}
-            global.db.data.chatbera.globalEnabled = true
+            setToggle(global.db.data, 'chatbera', true)
             await global.db.write()
             await ensurePrebuilt()
             const profile = global.db.data.chatbera.profile || {}
@@ -118,7 +119,7 @@ const handle = async (m, { conn, command, args, prefix, reply, isOwner } = {}) =
             const store = global.db.data.chatbera
             const sub = args[1]?.toLowerCase()
             if (sub === 'on' || sub === 'off') {
-                store.groupEnabled = sub === 'on'
+                setToggle(global.db.data, 'chatberaGroups', sub === 'on')
                 await global.db.write()
                 return reply(
                     '╭══〘 *🎭 CHATBERA — GROUPS ' + (store.groupEnabled ? 'ON' : 'OFF') + '* 〙═⊷\n' +
@@ -134,7 +135,7 @@ const handle = async (m, { conn, command, args, prefix, reply, isOwner } = {}) =
 
         if (arg === 'off') {
             if (!global.db.data.chatbera) global.db.data.chatbera = {}
-            global.db.data.chatbera.globalEnabled = false
+            setToggle(global.db.data, 'chatbera', false)
             global.db.data.chatbera.enabled = {}
             await global.db.write()
             return reply(

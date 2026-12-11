@@ -11,7 +11,7 @@ handle.command = ['groupmenu', 'gctrl', 'grouppanel',
                   'quickhelp', 'qhelp', 'helpmenu',
                   'botinfo', 'berainfo',
                   'searchbtn', 'qsearch',
-                  'settingspanel', 'settingsmenu', 'settings',
+                  'settingspanel', 'settingsmenu',
                   'togglepanel', 'togglemenu',
                   'deploylist', 'deplist', 'mybotslist']
 
@@ -173,14 +173,14 @@ handle.all = async (m, { conn, command, args, prefix, reply, isOwner, isAdmin, i
     }
 
     // ── .settingspanel — full toggle panel ───────────────────────────────────
-      else if (['settingspanel', 'settingsmenu', 'settings'].includes(command)) {
+      else if (['settingspanel', 'settingsmenu'].includes(command)) {
           const on  = v => v ? '✅' : '❌'
           const settingsText =
               '🤖 *ChatBera AI:*  ' + on(cfg.chatberaEnabled) + '\n' +
               '💬 *Chatbot Mode:* ' + on(cfg.chatbot) + '\n' +
               '👁️ *Status View:*  ' + on(cfg.autoStatusView) + '\n' +
               '❤️ *Status Like:*  ' + on(cfg.autoStatusLike) + '\n' +
-              '⌨️ *Auto Typing:*  ' + on(cfg.autotyping) + '\n' +
+              '⌨️ *Auto Typing:*  ' + on(cfg.autoTyping ?? cfg.autotyping) + '\n' +
               '🔑 *No-Prefix:*    ' + on(cfg.noprefix) + '\n' +
               '🌐 *Bot Mode:*     ' + (cfg.mode || 'public') + '\n\n' +
               'Tap a button to toggle:'

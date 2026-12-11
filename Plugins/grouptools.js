@@ -53,10 +53,30 @@ handle.help = [
 // In-memory settings store (keyed by group JID)
 const groupSettings = global.beraGroupSettings || (global.beraGroupSettings = {})
 
-const getSetting = (jid, key, def) => (groupSettings[jid] || {})[key] ?? def
+// The four guard toggles are persisted into db.data.groups[chat] (and
+// db.write() is called) so they survive restarts — the old code kept them
+// in-memory only and a restart silently turned every guard off. The
+// in-memory mirror is kept for compat with Handler's old read path.
+// getSetting falls back to the DB copy, so a groupstats read after a
+// restart still shows the persisted value.
+const PERSISTED_GROUP_KEYS = new Set(['antidelete', 'antilink', 'antispam', 'antinsfw'])
+
+const getSetting = (jid, key, def) => {
+    const mem = (groupSettings[jid] || {})[key]
+    if (mem !== undefined) return mem
+    const dbVal = global.db?.data?.groups?.[jid]?.[key]
+    return dbVal !== undefined ? dbVal : def
+}
 const setSetting = (jid, key, val) => {
     if (!groupSettings[jid]) groupSettings[jid] = {}
     groupSettings[jid][key] = val
+    if (PERSISTED_GROUP_KEYS.has(key) && global.db?.data) {
+        if (!global.db.data.groups) global.db.data.groups = {}
+        if (!global.db.data.groups[jid]) global.db.data.groups[jid] = {}
+        global.db.data.groups[jid][key] = val
+        global.db.data.groups[jid].updatedAt = Date.now()
+        Promise.resolve(global.db.write()).catch(() => {})
+    }
 }
 
 handle.all = async (m, { conn, command, args, prefix, reply, isOwner, isAdmin, isGroup, sender } = {}) => {

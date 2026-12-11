@@ -52,7 +52,13 @@ const defaultData = {
         autoread: false,
         autobio: false,
         autoStatusView: true,
+        autoStatusLike: false,
         autoTyping: true,
+        allowViewOnceRecovery: false,
+        allowDeletedRecovery: false,
+        antideleteDefault: false,
+        antieditDefault: false,
+        autoReplyEnabled: false,
         noPrefix: false,
         welcome: false,
         prefix: '',
@@ -329,11 +335,21 @@ const initDb = async () => {
     const adapter = new FileSync(dbPath)
     _db = low(adapter)
     _db.defaults(defaultData).write()
-    const state = _db.getState()
-    state.settings.autoStatusView = true
-    state.settings.autoTyping = true
-    _db.setState(state).write()
     await initPostgres()
+    // Unified toggles (Library/lib/bot-settings.js): deploy-time env vars
+    // seed keys that are still undefined — never force a value here. (The
+    // old code forced autoStatusView/autoTyping to true on EVERY boot,
+    // silently clobbering the owner's toggles and any deploy-time env.)
+    try {
+        const { applyEnvDefaults } = require('../Library/lib/bot-settings')
+        const filled = applyEnvDefaults(_db.getState(), process.env)
+        if (filled.length) {
+            writeState()
+            console.log(`[DB] Seeded toggle defaults from env: ${filled.join(', ')}`)
+        }
+    } catch (error) {
+        console.error('[DB] Could not apply env toggle defaults:', error.message)
+    }
 
     global.db = {
         get data() { return _db.getState() },

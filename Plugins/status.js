@@ -1,5 +1,10 @@
 // Bera AI — Auto Status View & Like Plugin
 // Commands: .sv .sl .setsl .statusinfo
+// The view/like switches themselves live in Library/lib/bot-settings.js
+// (single source of truth, also behind .settings); this file keeps the
+// emoji picker + status card around them.
+
+const { getToggle, setToggle } = require('../Library/lib/bot-settings')
 
 const handle = async (m, { conn, args, command, prefix, reply, isOwner } = {}) => {
     if (!global.db.data.settings) global.db.data.settings = {}
@@ -13,8 +18,8 @@ const handle = async (m, { conn, args, command, prefix, reply, isOwner } = {}) =
     }
 
     const card = () => {
-        const viewOn = s.autoStatusView || false
-        const likeOn = s.autoStatusLike || false
+        const viewOn = getToggle(global.db.data, 'autoStatusView')
+        const likeOn = getToggle(global.db.data, 'autoStatusLike')
         const vBar   = viewOn ? '▓▓▓▓▓▓▓▓▓▓' : '░░░░░░░░░░'
         const lBar   = likeOn ? '▓▓▓▓▓▓▓▓▓▓' : '░░░░░░░░░░'
         const emojis = emojiDisplay()
@@ -42,8 +47,8 @@ const handle = async (m, { conn, args, command, prefix, reply, isOwner } = {}) =
     if (['sv', 'statusview', 'autoview'].includes(command)) {
         if (!isOwner) return reply('❌ Owner only.')
         const arg = (args[0] || '').toLowerCase()
-        const cur = s.autoStatusView || false
-        s.autoStatusView = arg === 'on' ? true : arg === 'off' ? false : !cur
+        const cur = getToggle(global.db.data, 'autoStatusView')
+        setToggle(global.db.data, 'autoStatusView', arg === 'on' ? true : arg === 'off' ? false : !cur)
         await global.db.write()
         return reply(card())
     }
@@ -52,9 +57,9 @@ const handle = async (m, { conn, args, command, prefix, reply, isOwner } = {}) =
     if (['sl', 'statuslike', 'autolike'].includes(command)) {
         if (!isOwner) return reply('❌ Owner only.')
         const arg = (args[0] || '').toLowerCase()
-        if (arg === 'on')       { s.autoStatusLike = true }
-        else if (arg === 'off') { s.autoStatusLike = false }
-        else                    { s.autoStatusLike = !(s.autoStatusLike || false) }
+        if (arg === 'on')       { setToggle(global.db.data, 'autoStatusLike', true) }
+        else if (arg === 'off') { setToggle(global.db.data, 'autoStatusLike', false) }
+        else                    { setToggle(global.db.data, 'autoStatusLike', !getToggle(global.db.data, 'autoStatusLike')) }
         await global.db.write()
         return reply(card())
     }
@@ -91,7 +96,7 @@ const handle = async (m, { conn, args, command, prefix, reply, isOwner } = {}) =
             // Single emoji
             s.statusLikeEmoji  = args[0]
             delete s.statusLikeEmojis
-            s.autoStatusLike   = true
+            setToggle(global.db.data, 'autoStatusLike', true)
             await global.db.write()
             return reply(
                 '✅ React emoji set to *' + args[0] + '*\n\n' + card()
@@ -102,7 +107,7 @@ const handle = async (m, { conn, args, command, prefix, reply, isOwner } = {}) =
         const emojiList = args.filter(e => e.trim())
         s.statusLikeEmojis = emojiList
         s.statusLikeEmoji  = emojiList[0]
-        s.autoStatusLike   = true
+        setToggle(global.db.data, 'autoStatusLike', true)
         await global.db.write()
         return reply(
             '✅ Emoji list set: *' + emojiList.join(' ') + '*\n' +
