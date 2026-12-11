@@ -486,6 +486,12 @@ const startBot = async () => {
         saveCreds = postgresAuthState.saveCreds
         clearAuthState = postgresAuthState.clear
         console.log(chalk.green(`[DB] Encrypted WhatsApp auth state enabled (session: ${postgresAuthState.sessionId})`))
+        // Boot check: warn now if the restored session is missing key types
+        // (deployment 4 died minutes after boot on a missing app-state-sync
+        // key) instead of failing later inside Baileys sync.
+        try { await postgresAuthState.verifyAuthState() } catch (error) {
+            console.warn(`[DB] WhatsApp auth check failed: ${error.message}`)
+        }
     } else if (global.db.provider === 'postgresql') {
         console.log(chalk.gray('[DB] WhatsApp auth state uses local session files (BERA_DB_AUTH_STATE is disabled)'))
     }

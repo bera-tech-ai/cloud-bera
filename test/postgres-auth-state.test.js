@@ -31,6 +31,15 @@ const createFakePool = () => {
             const row = rows.get(keyFor(...params))
             return { rows: row ? [{ payload: row.payload }] : [] }
         }
+        if (text.startsWith('SELECT AUTH_TYPE, COUNT(')) {
+            const [sid, types] = params
+            const counts = new Map()
+            for (const key of rows.keys()) {
+                const [rowSid, rowType] = key.split('\u0000')
+                if (rowSid === sid && types.includes(rowType)) counts.set(rowType, (counts.get(rowType) || 0) + 1)
+            }
+            return { rows: [...counts.entries()].map(([auth_type, n]) => ({ auth_type, n })) }
+        }
         if (text.startsWith('SELECT AUTH_KEY, PAYLOAD')) {
             const [sid, type, ids] = params
             return { rows: ids.map(id => rows.get(keyFor(sid, type, id))).filter(Boolean).map(row => ({ auth_key: row.id, payload: row.payload })) }
@@ -139,6 +148,63 @@ test('refuses database-backed auth storage without a strong encryption key', asy
         createPostgresAuthState({ pool, encryptionKey: 'short', legacyState: makeLegacyState(), baileys: fakeBaileys }),
         /BERA_SESSION_ENCRYPTION_KEY/
     )
+})
+
+test('one undecryptable row does not fail the whole key lookup', async () => {
+    const pool = createFakePool()
+    const legacy = makeLegacyState()
+    const auth = await createPostgresAuthState({ pool, encryptionKey, legacyState: legacy, baileys: fakeBaileys })
+    await auth.state.keys.set({ session: { 'peer:1': { key: Buffer.from('good') }, 'peer:2': { key: Buffer.from('bad') } } })
+    // Remove the legacy copy too, so only the (corrupt) database row remains.
+    legacy.stored.delete('session:peer:2')
+    // Corrupt one stored row (e.g. written under a rotated encryption key).
+    for (const row of pool.rows.values()) {
+        if (row.id === 'peer:2') row.payload = { version: 99, iv: '', tag: '', data: '' }
+    }
+    const out = await auth.state.keys.get('session', ['peer:1', 'peer:2'])
+    assert.equal(out['peer:1'].key.toString(), 'good')
+    assert.equal(out['peer:2'], null)
+})
+
+test('a failing local-file mirror does not fail a database key write', async () => {
+    const pool = createFakePool()
+    const legacy = makeLegacyState()
+    legacy.keys.set = async () => { throw new Error('local disk gone') }
+    legacy.saveCreds = async () => { throw new Error('local disk gone') }
+    const auth = await createPostgresAuthState({ pool, encryptionKey, legacyState: legacy, baileys: fakeBaileys })
+    // Must resolve (database holds the data) even though the mirror throws.
+    await auth.state.keys.set({ session: { 'peer:1': { key: Buffer.from('kept') } } })
+    await auth.saveCreds()
+    assert.equal((await auth.state.keys.get('session', ['peer:1']))['peer:1'].key.toString(), 'kept')
+})
+
+test('verifyAuthState lists missing key types for a registered session', async () => {
+    const pool = createFakePool()
+    const auth = await createPostgresAuthState({ pool, encryptionKey, legacyState: makeLegacyState(), baileys: fakeBaileys })
+    // Registered creds, nothing stored yet: every required type is missing.
+    const missing = await auth.verifyAuthState()
+    assert.deepEqual(missing, ['pre-key', 'app-state-sync-key', 'app-state-sync-version', 'session', 'sender-key', 'identity-key'])
+
+    await auth.state.keys.set({
+        'pre-key': { '1': { key: Buffer.from('p') } },
+        'app-state-sync-key': { 'AAAAABOb': { keyData: Buffer.from('s') } },
+        'app-state-sync-version': { 'critical_block': { version: 1 } },
+        session: { 'peer:1': { key: Buffer.from('x') } },
+        'sender-key': { 'g1': { key: Buffer.from('k') } },
+        'identity-key': { 'peer:1': { key: Buffer.from('i') } }
+    })
+    assert.deepEqual(await auth.verifyAuthState(), [])
+})
+
+test('verifyAuthState stays silent for a fresh unpaired session', async () => {
+    const pool = createFakePool()
+    const auth = await createPostgresAuthState({
+        pool,
+        encryptionKey,
+        legacyState: makeLegacyState({ registered: false }),
+        baileys: fakeBaileys
+    })
+    assert.deepEqual(await auth.verifyAuthState(), [])
 })
 
 test('Phase 4: auth table is schema-qualified (berahost), never bare public', async () => {
