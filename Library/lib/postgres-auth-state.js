@@ -100,7 +100,12 @@ const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptio
             if (!Object.prototype.hasOwnProperty.call(creds, name)) delete legacyState.creds[name]
         }
         Object.assign(legacyState.creds, creds)
-        await legacyState.saveCreds()
+        // Best-effort only: the database already holds the credentials, so a
+        // local-file failure must never fail the save (and must never make
+        // Baileys retry a mutation the database already committed).
+        try { await legacyState.saveCreds() } catch (error) {
+            console.warn(`[DB] Could not mirror WhatsApp creds to local session files: ${error.message}`)
+        }
     }
     await writeRecord('creds', '', creds)
     await mirrorCreds()
@@ -114,7 +119,19 @@ const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptio
                  WHERE session_id = $1 AND auth_type = $2 AND auth_key = ANY($3::text[])`,
                 [sid, String(type), wanted]
             )
-            const values = new Map(result.rows.map(row => [row.auth_key, decryptValue(row.payload, key, context(String(type), row.auth_key), BufferJSON)]))
+            // Decrypt per row: one undecryptable row (e.g. written under a
+            // rotated BERA_SESSION_ENCRYPTION_KEY, or a torn write) must not
+            // fail the whole lookup — Baileys would treat that as every key
+            // missing and kill the sync. Skip the bad row, warn with type +
+            // key id only (never the value), and let the legacy fallback try.
+            const values = new Map()
+            for (const row of result.rows) {
+                try {
+                    values.set(row.auth_key, decryptValue(row.payload, key, context(String(type), row.auth_key), BufferJSON))
+                } catch (error) {
+                    console.warn(`[DB] Skipping undecryptable WhatsApp auth record: type=${String(type)} id=${row.auth_key} (${error.message})`)
+                }
+            }
             const missing = wanted.filter(id => !values.has(id))
             if (missing.length) {
                 const legacyValues = await legacyState.keys.get(type, missing)
@@ -133,6 +150,15 @@ const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptio
                     value = baileysApi.proto.Message.AppStateSyncKeyData.fromObject(value)
                 }
                 out[id] = value
+            }
+            // A missing app-state-sync-key is fatal downstream: Baileys cannot
+            // decode syncd snapshots without it ("failed to find key ... to
+            // decode mutation") and parks/closes the session. Say so here,
+            // with type + id only, instead of dying silently later.
+            if (String(type) === 'app-state-sync-key') {
+                for (const id of wanted) {
+                    if (out[id] == null) console.warn(`[DB] WhatsApp auth key missing: type=app-state-sync-key id=${id} (session sync cannot decode without it)`)
+                }
             }
             return out
         },
@@ -169,7 +195,13 @@ const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptio
             }
             // Keep the old private-volume store current for recovery if the DB
             // is temporarily unavailable and the application falls back to JSON.
-            await legacyState.keys.set(data)
+            // Best-effort only: the database transaction already committed, so
+            // a local-file failure must not report the whole set as failed —
+            // Baileys would retry (and log "failed to commit mutations") for
+            // keys the database already holds.
+            try { await legacyState.keys.set(data) } catch (error) {
+                console.warn(`[DB] Could not mirror WhatsApp keys to local session files: ${error.message}`)
+            }
         },
         clear: async () => {
             await pool.query(`DELETE FROM ${authTable} WHERE session_id = $1 AND auth_type <> $2`, [sid, 'creds'])
@@ -184,7 +216,39 @@ const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptio
         await pool.query(`DELETE FROM ${authTable} WHERE session_id = $1`, [sid])
     }
 
-    return { state: { creds, keys }, saveCreds, clear, sessionId: sid }
+    // Key types a registered (paired) session must have for Baileys to work.
+    // A fresh, unpaired session legitimately has none of these, so this only
+    // warns when the stored creds say the device is registered. Returns the
+    // list of missing types (empty when complete). Call at boot so an
+    // incomplete restored session is visible in the logs instead of dying
+    // minutes later with "failed to find key ... to decode mutation".
+    const REQUIRED_KEY_TYPES = ['pre-key', 'app-state-sync-key', 'app-state-sync-version', 'session', 'sender-key', 'identity-key']
+    const verifyAuthState = async () => {
+        const missing = []
+        if (!creds?.registered) return missing
+        try {
+            const result = await pool.query(
+                `SELECT auth_type, COUNT(*)::int AS n FROM ${authTable}
+                 WHERE session_id = $1 AND auth_type = ANY($2::text[])
+                 GROUP BY auth_type`,
+                [sid, REQUIRED_KEY_TYPES]
+            )
+            const present = new Map(result.rows.map(row => [row.auth_type, row.n]))
+            for (const type of REQUIRED_KEY_TYPES) {
+                if (!present.get(type)) missing.push(type)
+            }
+            if (missing.length) {
+                console.warn(`[DB] WhatsApp auth incomplete for session ${sid}: missing key types: ${missing.join(', ')} — the restored session may fail to sync; re-pairing restores it`)
+            } else {
+                console.log(`[DB] WhatsApp auth check passed for session ${sid} (${REQUIRED_KEY_TYPES.length} key types present)`)
+            }
+        } catch (error) {
+            console.warn(`[DB] Could not verify WhatsApp auth completeness: ${error.message}`)
+        }
+        return missing
+    }
+
+    return { state: { creds, keys }, saveCreds, clear, sessionId: sid, verifyAuthState }
 }
 
 module.exports = { createPostgresAuthState, encryptValue, decryptValue, makeEncryptionKey }
