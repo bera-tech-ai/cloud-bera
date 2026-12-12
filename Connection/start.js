@@ -28,6 +28,7 @@ const {
 } = require('../Database')
 const { handleMessage, handleGroupEvents, handleAntiDelete, handleAntiEdit } = require('../Handler')
 const { heartbeatSessionLeaseWithRetry } = require('../Library/lib/session-lease')
+const { ensurePairingSession, saveCredsWithRetry, decideCloseAction } = require('../Library/lib/pairing-session')
 const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
 const config = require('../Config')
 
@@ -66,6 +67,17 @@ let _shutdownStarted = false
 let _isOnline          = false
 let _lastConnActivityAt = Date.now()
 let _watchdogTimer     = null
+// Pairing stability (deployment 5, 2026-12-12): initDb/version/lease
+// run once per process so a post-pairing reconnect is seconds, not
+// minutes; one pairing code is reused across reconnects; creds saves
+// are tracked so they can be flushed before the 515 reconnect.
+let _dbInitialized     = false
+let _waVersion         = null
+let _pairingSession    = null
+let _pairedAt          = null
+let _everOpened        = false
+let _loggedOutRetries  = 0
+let _pendingCredsSave  = null
 let _probeFailures     = 0
 let _lastProbeAt       = 0
 let _probeInFlight     = false
@@ -319,8 +331,9 @@ const savePhone = (number) => {
     fs.writeFileSync(PHONE_FILE, number, 'utf8')
 }
 
-const showPairingCode = (code) => {
+const showPairingCode = (code, session = _pairingSession) => {
     const fmt = code.match(/.{1,4}/g)?.join('-') || code
+    const validMins = session ? Math.max(1, Math.round((session.expiresAt - Date.now()) / 60000)) : 10
     console.log(chalk.green('\n  ┌──────────────────────────────────────────┐'))
     console.log(chalk.green('  │') + chalk.white.bold(`   PAIRING CODE: ${fmt.padEnd(24)}`) + chalk.green('│'))
     console.log(chalk.green('  ├──────────────────────────────────────────┤'))
@@ -328,6 +341,9 @@ const showPairingCode = (code) => {
     console.log(chalk.green('  │  → Linked Devices → Link a Device        │'))
     console.log(chalk.green('  │  → Link with phone number instead        │'))
     console.log(chalk.green('  │  → Enter the code above                  │'))
+    console.log(chalk.green(`  │  Same code stays valid ~${String(validMins).padEnd(2)} min, even   │`))
+    console.log(chalk.green('  │  if the bot reconnects — do not wait     │'))
+    console.log(chalk.green('  │  for a new code.                         │'))
     console.log(chalk.green('  └──────────────────────────────────────────┘\n'))
 }
 
@@ -404,7 +420,14 @@ const startReminderLoop = (conn) => {
 const startBot = async () => {
     if (!_bannerShown) { printBanner(); _bannerShown = true }
     ensureConnectionWatchdog()
-    await initDb()
+    // initDb once per process. Re-running it on every reconnect took
+    // 30-90s against Neon (pool timeouts included) — long enough for
+    // a just-paired device registration to expire server-side, which
+    // is exactly how deployment 5 looped pairing codes (2026-12-12).
+    if (!_dbInitialized) {
+        await initDb()
+        _dbInitialized = true
+    }
 
     // Unified settings (Library/lib/bot-settings.js): deploy-time env vars
     // become the initial settings — seedFromEnv only fills keys that are
@@ -430,7 +453,7 @@ const startBot = async () => {
     } catch (error) { console.error('[DB] Could not restore pending confirmations:', error.message) }
 
     const authSessionId = process.env.BERA_AUTH_SESSION_ID || global.db.tenantId || 'whatsapp'
-    if (global.db.provider === 'postgresql' && databaseLeaseEnabled()) {
+    if (global.db.provider === 'postgresql' && databaseLeaseEnabled() && !(_sessionLeaseHeld && _sessionLeaseId === authSessionId)) {
         const lease = await acquireSessionLease(authSessionId)
         if (!lease.acquired) {
             beraLog.err(`Duplicate WhatsApp session blocked: ${authSessionId} is already active in another Bera process.`)
@@ -514,11 +537,14 @@ const startBot = async () => {
     // WhatsApp rejects the Baileys-repo version once it goes stale
     // (connection closed with HTTP 405) — ask WhatsApp Web for the
     // live version first and fall back to the Baileys version.
-    let version
-    try {
-        version = (await fetchLatestWaWebVersion({})).version
-    } catch (_) {
-        version = (await fetchLatestBaileysVersion()).version
+    let version = _waVersion
+    if (!version) {
+        try {
+            version = (await fetchLatestWaWebVersion({})).version
+        } catch (_) {
+            version = (await fetchLatestBaileysVersion()).version
+        }
+        _waVersion = version
     }
 
     console.log(chalk.yellow(`[BOT] Using WA version ${version.join('.')}`))
@@ -596,16 +622,24 @@ const startBot = async () => {
 
         if (qr && phoneNumber && !pairingRequested) {
             pairingRequested = true
-            beraLog.sys('Requesting pairing code...')
+            // One code per pairing session, reused across reconnects:
+            // Baileys accepts a custom code, so a dropped socket no
+            // longer invalidates the code Bera is typing (deployment 5
+            // issued three codes in eight minutes).
+            const ensured = ensurePairingSession(_pairingSession)
+            _pairingSession = ensured.session
+            beraLog.sys(ensured.reused
+                ? 'Re-registering the same pairing code (still valid)...'
+                : 'Requesting pairing code...')
             try {
-                const code = await conn.requestPairingCode(phoneNumber)
+                const code = await conn.requestPairingCode(phoneNumber, _pairingSession.code)
                 showPairingCode(code)
             } catch (e) {
                 beraLog.err(`Pairing code failed: ${e.message}`)
                 beraLog.warn('Retrying in 10s — keep WhatsApp open on link screen')
                 setTimeout(async () => {
                     try {
-                        const code = await conn.requestPairingCode(phoneNumber)
+                        const code = await conn.requestPairingCode(phoneNumber, _pairingSession.code)
                         showPairingCode(code)
                     } catch (e2) {
                         beraLog.err(`Pairing retry failed: ${e2.message}`)
@@ -620,29 +654,60 @@ const startBot = async () => {
             const statusCode = err instanceof Boom ? err.output.statusCode : null
             saveSession('whatsapp', { status: 'disconnected', statusCode, sessionDir: SESSION_DIR, disconnectedAt: Date.now() })
 
-            if (statusCode === DisconnectReason.loggedOut) {
+            const closeAction = decideCloseAction({
+                statusCode,
+                registered: !!state.creds?.registered,
+                pairedAt: _pairedAt,
+                everOpened: _everOpened,
+                loggedOutRetries: _loggedOutRetries
+            })
+
+            if (closeAction.action === 'clear-session') {
                 beraLog.err('Logged out — clearing session and restarting in 3s...')
+                _pairingSession = null
+                _pairedAt = null
+                _loggedOutRetries = 0
                 if (clearAuthState) {
                     try { await clearAuthState() } catch (e) { beraLog.err(`Could not clear PostgreSQL auth state: ${e.message}`) }
                 }
                 fs.rmSync(SESSION_DIR, { recursive: true, force: true })
                 fs.mkdirSync(SESSION_DIR, { recursive: true })
-                scheduleReconnect(3000)
+                scheduleReconnect(closeAction.delayMs)
                 return
             }
 
-            if (statusCode === 515) {
-                beraLog.warn('WA requested restart — reconnecting in 8s...')
-                scheduleReconnect(8000)
+            if (closeAction.action === 'retry-no-clear') {
+                // 401 seconds after pairing, before first 'open', is the
+                // expired-registration race — clearing here (the old
+                // behaviour) destroyed the just-paired session and
+                // forced a brand-new code. Keep the session, retry.
+                _loggedOutRetries += 1
+                beraLog.warn(`Logged out right after pairing (attempt ${_loggedOutRetries}/2) — keeping session, reconnecting in 2s...`)
+                scheduleReconnect(closeAction.delayMs)
+                return
+            }
+
+            if (closeAction.action === 'reconnect-fast') {
+                // 515 = restart required. Right after pairing this is
+                // WhatsApp ACCEPTING the code: flush the paired creds
+                // to the database first, then reconnect immediately —
+                // the registration window is short.
+                if (_pendingCredsSave) {
+                    try { await Promise.race([_pendingCredsSave, new Promise(r => setTimeout(r, 10000))]) } catch {}
+                }
+                beraLog.warn(state.creds?.registered
+                    ? 'Pairing accepted — restarting to finish linking (do not enter the code again)...'
+                    : 'WA requested restart — reconnecting in 2s...')
+                scheduleReconnect(closeAction.delayMs)
                 return
             }
 
             if (statusCode === 408) {
                 pairingRequested = false
                 beraLog.warn(state.creds?.registered
-                    ? 'Connection timed out — reconnecting in 6s...'
-                    : 'Pairing timed out — new code in 6s...')
-                scheduleReconnect(6000)
+                    ? 'Connection timed out — reconnecting in 3s...'
+                    : 'Pairing timed out — same code re-registers in 3s...')
+                scheduleReconnect(closeAction.delayMs)
                 return
             }
 
@@ -668,6 +733,9 @@ const startBot = async () => {
 
         if (connection === 'open') {
             _isOnline = true
+            _everOpened = true
+            _pairingSession = null
+            _loggedOutRetries = 0
             _disconnectStreak = 0
             if (fs.existsSync(PHONE_FILE)) fs.unlinkSync(PHONE_FILE)
             if (!global.botReadyAt) global.botReadyAt = Math.floor(Date.now() / 1000)
@@ -748,7 +816,20 @@ const startBot = async () => {
         }
     })
 
-    conn.ev.on('creds.update', saveCreds)
+    // Tracked, retried creds save. The old fire-and-forget handler let
+    // the paired credentials race the 515 socket close (and a slow /
+    // unavailable DB pool silently dropped them), so the reconnect
+    // came back unregistered and demanded a new code.
+    conn.ev.on('creds.update', () => {
+        if (state.creds?.registered && !_pairedAt) {
+            _pairedAt = Date.now()
+            beraLog.sys('Pairing registered — saving session immediately...')
+        }
+        _pendingCredsSave = saveCredsWithRetry(saveCreds).then(result => {
+            if (!result.ok) beraLog.err(`Could not save WhatsApp creds after ${result.attempts} attempts: ${result.error?.message}`)
+            return result
+        })
+    })
 
     // ── Patch sendMessage to log outgoing messages ────────────────────────
     const _origSend = conn.sendMessage.bind(conn)
