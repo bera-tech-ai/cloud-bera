@@ -77,7 +77,10 @@ const saveCredsWithRetry = async (saveCreds, { attempts = 4, baseDelayMs = 500, 
 //  'clear-session'   — genuine logout: clear and re-pair
 const decideCloseAction = ({ statusCode, registered = false, pairedAt = null, everOpened = false, loggedOutRetries = 0, now = Date.now() } = {}) => {
     if (statusCode === 515) {
-        return { action: 'reconnect-fast', delayMs: 1500, reason: registered ? 'pairing-accepted' : 'restart-required' }
+        // No delay: deployment 5 (2026-12-12) took ~32s from 515 to
+        // the new socket and WhatsApp expired the registration
+        // (428, 428, then 401 logged out). Reconnect immediately.
+        return { action: 'reconnect-fast', delayMs: 0, reason: registered ? 'pairing-accepted' : 'restart-required' }
     }
     if (statusCode === 401) { // DisconnectReason.loggedOut
         const pairedRecently = pairedAt && now - pairedAt < 5 * 60 * 1000

@@ -78,11 +78,21 @@ let _pairedAt          = null
 let _everOpened        = false
 let _loggedOutRetries  = 0
 let _pendingCredsSave  = null
+// Cached across reconnects: rebuilding the auth state (file reads +
+// DB round-trips + creds rewrite) and re-requiring the proxy agent on
+// every reconnect made the post-pairing (515) reconnect take ~30s
+// (deployment 5, 2026-12-12: 515 at 19:47:22, socket ~19:47:54,
+// then 428, 428, 401 logged out). WhatsApp expires the fresh device
+// registration in that window. Reconnect must reuse everything.
+let _cachedAuth        = null // { sessionId, state, saveCreds, clearAuthState }
+let _waAgentResolved   = false
+let _waAgent           = null
+let _startupExtrasDone = false
 let _probeFailures     = 0
 let _lastProbeAt       = 0
 let _probeInFlight     = false
 
-const closeActiveConn = async () => {
+const closeActiveConn = async (settleMs = 800) => {
     if (!_activeConn) return
     const c = _activeConn
     _activeConn = null
@@ -90,18 +100,18 @@ const closeActiveConn = async () => {
     try { c.ws?.terminate?.() }       catch {}
     try { c.end?.() }                 catch {}
     // give signal store time to flush before we create a new socket
-    await new Promise(r => setTimeout(r, 800))
+    if (settleMs > 0) await new Promise(r => setTimeout(r, settleMs))
 }
 
 const databaseAuthEnabled = () => /^(1|true|yes)$/i.test(process.env.BERA_DB_AUTH_STATE || '')
 const databaseLeaseEnabled = () => /^(1|true|yes)$/i.test(process.env.BERA_DB_SESSION_LEASE || '')
 
-const scheduleReconnect = (delayMs = 5000) => {
+const scheduleReconnect = (delayMs = 5000, settleMs = 800) => {
     if (_reconnecting || _starting || _shutdownStarted) return
     _reconnecting = true
     setTimeout(async () => {
         _reconnecting = false
-        await closeActiveConn()
+        await closeActiveConn(settleMs)
         runStartBot()
     }, delayMs)
 }
@@ -434,23 +444,26 @@ const startBot = async () => {
     // still unset, so an owner's saved toggles are never clobbered.
     // initDb already applies this; the call here is the explicit startup
     // step so a future initDb change cannot silently drop it.
-    try {
-        const { seedFromEnv } = require('../Library/lib/bot-settings')
-        const filled = seedFromEnv(global.db.data, process.env)
-        const allFilled = [...filled.toggles, ...filled.identity]
-        if (allFilled.length) {
-            await global.db.write()
-            console.log(`[BOT] Seeded settings from env: ${allFilled.join(', ')}`)
-        }
-    } catch (error) { console.error('[BOT] Could not apply env settings defaults:', error.message) }
+    if (!_startupExtrasDone) {
+        _startupExtrasDone = true
+        try {
+            const { seedFromEnv } = require('../Library/lib/bot-settings')
+            const filled = seedFromEnv(global.db.data, process.env)
+            const allFilled = [...filled.toggles, ...filled.identity]
+            if (allFilled.length) {
+                await global.db.write()
+                console.log(`[BOT] Seeded settings from env: ${allFilled.join(', ')}`)
+            }
+        } catch (error) { console.error('[BOT] Could not apply env settings defaults:', error.message) }
 
-    // Restore confirmation tokens staged before a restart. Expired entries
-    // are pruned on load, so a token never comes back to life after its TTL.
-    try {
-        const { loadPendingFromDb } = require('../Library/lib/wa-actions')
-        const restored = loadPendingFromDb()
-        if (restored) console.log(`[DB] Restored ${restored} pending confirmation token(s)`)
-    } catch (error) { console.error('[DB] Could not restore pending confirmations:', error.message) }
+        // Restore confirmation tokens staged before a restart. Expired entries
+        // are pruned on load, so a token never comes back to life after its TTL.
+        try {
+            const { loadPendingFromDb } = require('../Library/lib/wa-actions')
+            const restored = loadPendingFromDb()
+            if (restored) console.log(`[DB] Restored ${restored} pending confirmation token(s)`)
+        } catch (error) { console.error('[DB] Could not restore pending confirmations:', error.message) }
+    }
 
     const authSessionId = process.env.BERA_AUTH_SESSION_ID || global.db.tenantId || 'whatsapp'
     if (global.db.provider === 'postgresql' && databaseLeaseEnabled() && !(_sessionLeaseHeld && _sessionLeaseId === authSessionId)) {
@@ -503,9 +516,16 @@ const startBot = async () => {
 
     saveSession('whatsapp', { status: 'starting', sessionDir: SESSION_DIR, databaseProvider: global.db.provider, startedAt: Date.now() })
 
+    // Reuse the auth state across reconnects: state.creds is the exact
+    // object Baileys mutated during pairing (me/account/registered),
+    // so the post-515 socket logs in with the paired identity instead
+    // of re-reading files/DB and racing a stale copy.
+    let state, saveCreds, clearAuthState = null
+    if (_cachedAuth && _cachedAuth.sessionId === authSessionId) {
+        ;({ state, saveCreds, clearAuthState } = _cachedAuth)
+    } else {
     const fileAuthState = await useMultiFileAuthState(SESSION_DIR)
-    let { state, saveCreds } = fileAuthState
-    let clearAuthState = null
+    ;({ state, saveCreds } = fileAuthState)
     if (global.db.provider === 'postgresql' && databaseAuthEnabled()) {
         const { createPostgresAuthState } = require('../Library/lib/postgres-auth-state')
         const postgresAuthState = await createPostgresAuthState({
@@ -533,6 +553,8 @@ const startBot = async () => {
         }
     } else if (global.db.provider === 'postgresql') {
         console.log(chalk.gray('[DB] WhatsApp auth state uses local session files (BERA_DB_AUTH_STATE is disabled)'))
+    }
+    _cachedAuth = { sessionId: authSessionId, state, saveCreds, clearAuthState }
     }
     // WhatsApp rejects the Baileys-repo version once it goes stale
     // (connection closed with HTTP 405) — ask WhatsApp Web for the
@@ -581,14 +603,23 @@ const startBot = async () => {
     // a shell, while the same socket via a proxy agent opened in <1s).
     // Route the socket through the egress proxy instead. The proxy URL
     // comes from env (plain URL, no credentials stored here).
-    let waAgent = null
-    try {
-        const { HttpsProxyAgent } = require('https-proxy-agent')
-        const proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || 'http://hatch-egress-proxy:3128'
-        if (proxyUrl) waAgent = new HttpsProxyAgent(proxyUrl)
-    } catch (e) {
-        console.log(chalk.yellow(`[BOT] Proxy agent unavailable, direct socket: ${e.message}`))
+    // Resolve once per process, and only when a proxy is actually
+    // configured: the old default (hatch-egress-proxy) does not exist
+    // on BeraHost, and the failed require + stack trace repeated on
+    // every reconnect (deployment 5 logs), slowing the 515 reconnect.
+    if (!_waAgentResolved) {
+        _waAgentResolved = true
+        const proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || ''
+        if (proxyUrl) {
+            try {
+                const { HttpsProxyAgent } = require('https-proxy-agent')
+                _waAgent = new HttpsProxyAgent(proxyUrl)
+            } catch (e) {
+                console.log(chalk.yellow(`[BOT] Proxy agent unavailable, direct socket: ${e.message}`))
+            }
+        }
     }
+    const waAgent = _waAgent
 
     const conn = makeWASocket({
         version,
@@ -667,6 +698,7 @@ const startBot = async () => {
                 _pairingSession = null
                 _pairedAt = null
                 _loggedOutRetries = 0
+                _cachedAuth = null
                 if (clearAuthState) {
                     try { await clearAuthState() } catch (e) { beraLog.err(`Could not clear PostgreSQL auth state: ${e.message}`) }
                 }
@@ -697,8 +729,8 @@ const startBot = async () => {
                 }
                 beraLog.warn(state.creds?.registered
                     ? 'Pairing accepted — restarting to finish linking (do not enter the code again)...'
-                    : 'WA requested restart — reconnecting in 2s...')
-                scheduleReconnect(closeAction.delayMs)
+                    : 'WA requested restart — reconnecting now...')
+                scheduleReconnect(closeAction.delayMs, 0)
                 return
             }
 

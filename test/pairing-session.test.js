@@ -52,7 +52,9 @@ test('saveCredsWithRetry reports failure after bounded attempts', async () => {
 test('515 after pairing is a fast reconnect, not a new code', () => {
     const action = decideCloseAction({ statusCode: 515, registered: true })
     assert.equal(action.action, 'reconnect-fast')
-    assert.ok(action.delayMs <= 2000)
+    // Zero delay: a ~32s 515→socket gap expired the registration
+    // on deployment 5 (428, 428, 401). Reconnect immediately.
+    assert.equal(action.delayMs, 0)
     assert.equal(action.reason, 'pairing-accepted')
 })
 
