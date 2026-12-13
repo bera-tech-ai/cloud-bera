@@ -121,3 +121,27 @@ test('rebrands visible imported message content', () => {
   assert.equal(result.caption, 'Meet Bera AI')
   assert.equal(result.mimetype, 'text/plain')
 })
+
+test('reviewed broadcast commands are enabled by default and stay owner-only', async () => {
+  const oldValue = process.env.BERA_IMPORTED_PRIVILEGED_ALLOWLIST
+  delete process.env.BERA_IMPORTED_PRIVILEGED_ALLOWLIST
+  try {
+    for (const sourceFile of ['boss/bossblast.js', 'owner/announceall.js', 'group/gstatusall.js']) {
+      const cmd = bridge.allCommands.find(c => c.sourceFile === sourceFile)
+      assert.ok(cmd, `missing ${sourceFile}`)
+      assert.equal(bridge.isPrivileged(cmd), true, sourceFile)
+      assert.equal(bridge.enabledPrivileged(cmd), true, sourceFile)
+      let response = ''
+      await bridge.wrapped.get(sourceFile)({}, {
+        command: cmd.name, args: [], text: '', prefix: '.',
+        isOwner: false, isGroup: true, isSenderAdmin: true, conn: {},
+        chat: '123@g.us', sender: '123@s.whatsapp.net',
+        reply: async text => { response = String(text) }
+      })
+      assert.match(response, /restricted to the Bera owner/i, sourceFile)
+    }
+  } finally {
+    if (oldValue === undefined) delete process.env.BERA_IMPORTED_PRIVILEGED_ALLOWLIST
+    else process.env.BERA_IMPORTED_PRIVILEGED_ALLOWLIST = oldValue
+  }
+})

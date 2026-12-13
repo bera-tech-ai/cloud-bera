@@ -1,7 +1,7 @@
 // XADON V7 · gstatusall — broadcast a status to every group the bot is in.
 const fx = require('../../lib/premium-fx');
 module.exports = {
-  name: 'gstatusall', alias: ['gsall', 'gsbroadcast'], desc: 'Broadcast status to all groups', usage: '.gstatusall <text> [--bg=red]', category: 'group', group: true, admin: true,
+  name: 'gstatusall', alias: ['gsall', 'gsbroadcast'], desc: 'Broadcast status to all groups', usage: '.gstatusall <text> [--bg=red]', category: 'group', owner: true,
   async run({ sock, m, text, reply, ui }) {
     try {
       let body = (text || '').replace(/--bg=[^\s]+/gi, '').trim() || m.quoted?.body || '';

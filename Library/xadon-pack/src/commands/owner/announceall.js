@@ -18,6 +18,7 @@ module.exports = {
     let sent = 0;
     for (const gid of groups.slice(0, 30)) {
       try { await sock.sendMessage(gid, { text: `◈ ${ui.fonts.bold('ANNOUNCEMENT')}\n\n${body.slice(0, 1500)}\n\n${ui.footer()}`, contextInfo: card }); sent++; } catch {}
+      await new Promise((r) => setTimeout(r, 800));
     }
     return reply(ui.notice('success', 'Announced', `Delivered to ${sent}/${groups.slice(0, 30).length} groups.`));
   },
