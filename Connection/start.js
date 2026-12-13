@@ -433,7 +433,7 @@ const startBot = async () => {
     if (global.db.provider === 'postgresql' && databaseLeaseEnabled()) {
         const lease = await acquireSessionLease(authSessionId)
         if (!lease.acquired) {
-            beraLog.err(`Duplicate WhatsApp session blocked: ${authSessionId} is already active in another Bera process.`)
+            beraLog.err(`Duplicate WhatsApp session blocked: ${authSessionId} is already active in another Bera process (lease heartbeat ${lease.heartbeatAgeSeconds ?? '?'}s ago, TTL ${lease.ttlSeconds}s).`)
             beraLog.warn('Stop the other deployment or use a different BERA_TENANT_ID (or BERA_AUTH_SESSION_ID) before starting this bot.')
             process.exitCode = 1
             setTimeout(() => process.exit(1), 250)

@@ -131,12 +131,45 @@ const acquireSessionLease = async (sessionId) => {
         [sid, leaseOwnerId, leaseTtlSeconds]
     )
     const row = result.rows[0]
-    return {
-        acquired: Boolean(row && row.owner_id === leaseOwnerId),
-        ownerId: row?.owner_id || null,
-        sessionId: sid,
-        ttlSeconds: leaseTtlSeconds,
-        provider: 'postgresql'
+    if (row && row.owner_id === leaseOwnerId) {
+        return {
+            acquired: true,
+            ownerId: row.owner_id,
+            sessionId: sid,
+            ttlSeconds: leaseTtlSeconds,
+            provider: 'postgresql'
+        }
+    }
+    // Blocked: report how fresh the holder's heartbeat is. A heartbeat only
+    // seconds old means a live (possibly zombie) process is still holding
+    // the lease and it will NOT expire on its own; an old one would have
+    // been taken over above. Without this the log cannot distinguish them.
+    let heartbeatAgeSeconds = null
+    try {
+        const existing = await _pool.query(
+            `SELECT owner_id, EXTRACT(EPOCH FROM (NOW() - heartbeat_at)) AS age_seconds
+             FROM ${sessionLeasesTable} WHERE session_id = $1`,
+            [sid]
+        )
+        const held = existing.rows[0]
+        if (held) heartbeatAgeSeconds = Math.max(0, Math.round(Number(held.age_seconds)))
+        return {
+            acquired: false,
+            ownerId: held?.owner_id || null,
+            heartbeatAgeSeconds,
+            sessionId: sid,
+            ttlSeconds: leaseTtlSeconds,
+            provider: 'postgresql'
+        }
+    } catch {
+        return {
+            acquired: false,
+            ownerId: row?.owner_id || null,
+            heartbeatAgeSeconds,
+            sessionId: sid,
+            ttlSeconds: leaseTtlSeconds,
+            provider: 'postgresql'
+        }
     }
 }
 
