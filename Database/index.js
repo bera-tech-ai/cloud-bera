@@ -84,6 +84,16 @@ let _provider = 'json'
 let _persistQueue = Promise.resolve()
 const leaseOwnerId = String(process.env.BERA_INSTANCE_ID || `${process.pid}-${crypto.randomUUID()}`)
 const leaseTtlSeconds = Math.max(30, Number(process.env.BERA_SESSION_LEASE_TTL || 90))
+// Generation fencing: the platform injects a fresh, increasing
+// BERA_LEASE_GENERATION on every deployment start. A start with a higher
+// generation takes the lease over immediately, even if the previous
+// instance is still heartbeating — that instance may be a zombie on a
+// different host instance that no local process kill can reach
+// (deployment 7, 2026-12-13: heartbeat 10-15 s old through attempts
+// 3-5/20 after republish). The zombie's next heartbeat then matches no
+// owner row, its reacquire fails against the fresh heartbeat, and it
+// exits itself. No generation (local runs) = 0 = old behaviour.
+const leaseGeneration = Math.max(0, Math.floor(Number(process.env.BERA_LEASE_GENERATION || 0)) || 0)
 
 const mergeDefaults = (base, value) => {
     if (Array.isArray(base)) return Array.isArray(value) ? value : base
@@ -102,9 +112,13 @@ const ensureSessionLeaseTable = async () => {
             session_id TEXT PRIMARY KEY,
             owner_id TEXT NOT NULL,
             acquired_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            generation BIGINT NOT NULL DEFAULT 0
         )
     `)
+    await _pool.query(
+        `ALTER TABLE ${sessionLeasesTable} ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0`
+    )
     return true
 }
 
@@ -113,22 +127,26 @@ const acquireSessionLease = async (sessionId) => {
     const sid = String(sessionId || tenantId).trim() || tenantId
     await ensureSessionLeaseTable()
     const result = await _pool.query(
-        `INSERT INTO ${sessionLeasesTable} (session_id, owner_id, acquired_at, heartbeat_at)
-         VALUES ($1, $2, NOW(), NOW())
+        `INSERT INTO ${sessionLeasesTable} (session_id, owner_id, acquired_at, heartbeat_at, generation)
+         VALUES ($1, $2, NOW(), NOW(), $4)
          ON CONFLICT (session_id) DO UPDATE
          SET owner_id = EXCLUDED.owner_id,
+             generation = GREATEST(${sessionLeasesTable}.generation, EXCLUDED.generation),
              acquired_at = CASE
                  WHEN ${sessionLeasesTable}.owner_id = EXCLUDED.owner_id
                    OR ${sessionLeasesTable}.heartbeat_at < NOW() - ($3 * INTERVAL '1 second')
+                   OR EXCLUDED.generation > ${sessionLeasesTable}.generation
                  THEN NOW() ELSE ${sessionLeasesTable}.acquired_at END,
              heartbeat_at = CASE
                  WHEN ${sessionLeasesTable}.owner_id = EXCLUDED.owner_id
                    OR ${sessionLeasesTable}.heartbeat_at < NOW() - ($3 * INTERVAL '1 second')
+                   OR EXCLUDED.generation > ${sessionLeasesTable}.generation
                  THEN NOW() ELSE ${sessionLeasesTable}.heartbeat_at END
          WHERE ${sessionLeasesTable}.owner_id = EXCLUDED.owner_id
             OR ${sessionLeasesTable}.heartbeat_at < NOW() - ($3 * INTERVAL '1 second')
+            OR EXCLUDED.generation > ${sessionLeasesTable}.generation
          RETURNING owner_id, heartbeat_at`,
-        [sid, leaseOwnerId, leaseTtlSeconds]
+        [sid, leaseOwnerId, leaseTtlSeconds, leaseGeneration]
     )
     const row = result.rows[0]
     if (row && row.owner_id === leaseOwnerId) {
