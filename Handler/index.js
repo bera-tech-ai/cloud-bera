@@ -684,7 +684,13 @@ const handleMessage = async (conn, rawMsg) => {
         // Skip any message that arrived before the bot connected (replayed history)
         const msgTime = m.messageTimestamp || rawMsg.messageTimestamp || 0
         const readyAt = global.botReadyAt || 0
-        if (msgTime && readyAt && msgTime < readyAt - 5) {
+        // 180s grace: Baileys buffers events during initial app-state /
+        // history sync and flushes them late, so a message sent just
+        // before or during connect can surface minutes after its
+        // timestamp. Dropping those read as "online but not responding"
+        // (2026-12-13). The duplicate-id check below still prevents
+        // double execution of replayed history.
+        if (msgTime && readyAt && msgTime < readyAt - 180) {
             // Owner commands/triggers sent while the bot was restarting are
             // delivered after reconnect with pre-ready timestamps. Dropping
             // them silently read as "online but dead" (2026-12-09). Let

@@ -29,6 +29,7 @@ const {
 const { handleMessage, handleGroupEvents, handleAntiDelete, handleAntiEdit } = require('../Handler')
 const { heartbeatSessionLeaseWithRetry } = require('../Library/lib/session-lease')
 const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
+const { createAppStateKeyRecovery } = require('../Library/lib/app-state-key-recovery')
 const config = require('../Config')
 
 let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir || './session')
@@ -69,6 +70,21 @@ let _watchdogTimer     = null
 let _probeFailures     = 0
 let _lastProbeAt       = 0
 let _probeInFlight     = false
+let _authKeys          = null
+
+// If the phone never shares the app-state sync key after pairing, every
+// sync collection parks on "failed to find key ... to decode mutation"
+// and nothing asks again. This recovery requests the key from the phone
+// (APP_STATE_SYNC_KEY_REQUEST) and resyncs when it arrives.
+const _appStateKeyRecovery = createAppStateKeyRecovery({
+    getConn: () => _activeConn,
+    hasKey: async id => {
+        if (!_authKeys) return false
+        const found = await _authKeys.get('app-state-sync-key', [id])
+        return found?.[id] != null
+    },
+    log: msg => console.log(chalk.yellow(msg))
+})
 
 const closeActiveConn = async () => {
     if (!_activeConn) return
@@ -492,6 +508,7 @@ const startBot = async () => {
             // Phase 4: same explicit schema as bera_state — the auth table
             // must live next to the tenant rows, not in public.
             schema: global.db.dbSchema,
+            onMissingAppStateKey: id => _appStateKeyRecovery.noteMissing(id),
             legacyState: {
                 creds: state.creds,
                 keys: state.keys,
@@ -564,6 +581,7 @@ const startBot = async () => {
         console.log(chalk.yellow(`[BOT] Proxy agent unavailable, direct socket: ${e.message}`))
     }
 
+    _authKeys = state.keys
     const conn = makeWASocket({
         version,
         logger,
@@ -686,6 +704,16 @@ const startBot = async () => {
             // app state and assert our own PN+LID sessions so the phone
             // and server refresh device/session state for this device.
             ;(async () => {
+                // Registered but the app-state sync key never landed in
+                // the store: ask the phone to share it (recovery retries
+                // and resyncs on arrival) instead of parking forever.
+                try {
+                    const keyId = state.creds?.myAppStateKeyId
+                    if (state.creds?.registered && keyId) {
+                        const found = await state.keys.get('app-state-sync-key', [keyId])
+                        if (found?.[keyId] == null) _appStateKeyRecovery.noteMissing(keyId)
+                    }
+                } catch {}
                 try { await conn.sendPresenceUpdate('available') } catch {}
                 try {
                     const own = [conn.user?.id, conn.user?.lid].filter(Boolean)
@@ -749,6 +777,13 @@ const startBot = async () => {
     })
 
     conn.ev.on('creds.update', saveCreds)
+    conn.ev.on('creds.update', update => {
+        // The phone shared the app-state sync key: Baileys stored it and
+        // set myAppStateKeyId. Resync the collections that parked on it.
+        if (update?.myAppStateKeyId) {
+            _appStateKeyRecovery.keyArrived(update.myAppStateKeyId).catch(() => {})
+        }
+    })
 
     // ── Patch sendMessage to log outgoing messages ────────────────────────
     const _origSend = conn.sendMessage.bind(conn)
