@@ -90,14 +90,7 @@ const extractGifFrame = (mp4Buffer) => new Promise((resolve) => {
 // Normalise any still image to a JPEG the vision endpoint accepts:
 // stickers are webp (animated ones contribute their first frame),
 // and oversized images are shrunk under the vision cap.
-const toJpeg = async (buffer, { always = false } = {}) => {
-    if (!always && buffer.length <= 8 * 1024 * 1024) return buffer
-    const sharp = require('sharp')
-    return sharp(buffer, { animated: false })
-        .resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 82 })
-        .toBuffer()
-}
+const toJpeg = async (buffer) => buffer // sharp removed; vision endpoint accepts original format
 
 const describeChatMedia = async (conn, m) => {
     const kind = mediaKindOf(m)

@@ -1,7 +1,7 @@
 'use strict'
 /**
  * Media converter action library.
- * Uses fluent-ffmpeg + sharp for media transformations.
+ * Uses fluent-ffmpeg for media transformations.
  */
 const path = require('path')
 const fs = require('fs')
@@ -10,8 +10,6 @@ const os = require('os')
 let ffmpeg
 try { ffmpeg = require('fluent-ffmpeg') } catch { ffmpeg = null }
 
-let sharp
-try { sharp = require('sharp') } catch { sharp = null }
 
 const tmpDir = os.tmpdir()
 
@@ -44,6 +42,7 @@ const convertMedia = (inputBuf, inputExt, outputExt, opts = {}) => new Promise((
     if (opts.videoBitrate) cmd.videoBitrate(opts.videoBitrate)
     if (opts.fps) cmd.fps(opts.fps)
     if (opts.size) cmd.size(opts.size)
+    if (opts.vf) cmd.videoFilters(opts.vf)
     if (opts.noVideo || ['mp3', 'ogg', 'aac', 'flac', 'wav', 'm4a'].includes(outputExt)) cmd.noVideo()
     if (opts.noAudio) cmd.noAudio()
     if (outputExt === 'gif') { cmd.fps(opts.fps || 10).size(opts.size || '320x?').noAudio() }
@@ -66,36 +65,19 @@ const convertMedia = (inputBuf, inputExt, outputExt, opts = {}) => new Promise((
 })
 
 /**
- * Convert image buffer using sharp.
- * @param {Buffer} inputBuf  Input image buffer
- * @param {string} toFormat  'jpeg' | 'png' | 'webp' | 'avif' | 'gif'
- * @param {object} opts  { quality: 80, width, height, grayscale, rotate, blur }
- * @returns {Promise<{ success: boolean, buffer?: Buffer, error?: string }>}
+ * Convert image buffer using ffmpeg.
  */
 const convertImage = async (inputBuf, toFormat, opts = {}) => {
-    if (!sharp) return { success: false, error: 'sharp not installed' }
-
-    try {
-        let img = sharp(inputBuf)
-        if (opts.width || opts.height) img = img.resize(opts.width, opts.height, { fit: 'inside' })
-        if (opts.grayscale) img = img.grayscale()
-        if (opts.rotate) img = img.rotate(opts.rotate)
-        if (opts.blur) img = img.blur(opts.blur)
-        if (opts.flip) img = img.flip()
-        if (opts.flop) img = img.flop()
-
-        const fmt = toFormat.toLowerCase()
-        const quality = opts.quality || 80
-        if (fmt === 'jpeg' || fmt === 'jpg') img = img.jpeg({ quality })
-        else if (fmt === 'png') img = img.png({ compressionLevel: 8 })
-        else if (fmt === 'webp') img = img.webp({ quality })
-        else if (fmt === 'avif') img = img.avif({ quality })
-
-        const buffer = await img.toBuffer()
-        return { success: true, buffer }
-    } catch (e) {
-        return { success: false, error: e.message }
-    }
+    const fmt = toFormat.toLowerCase().replace('jpg', 'jpeg')
+    const ext = fmt === 'jpeg' ? 'jpg' : fmt
+    const vf = []
+    if (opts.width || opts.height) vf.push(`scale=${opts.width || -2}:${opts.height || -2}:force_original_aspect_ratio=decrease`)
+    if (opts.grayscale) vf.push('hue=s=0')
+    if (opts.rotate) vf.push(`rotate=${opts.rotate}*PI/180`)
+    if (opts.blur) vf.push(`boxblur=${Math.max(1, Math.round(opts.blur))}`)
+    if (opts.flip) vf.push('vflip')
+    if (opts.flop) vf.push('hflip')
+    return convertMedia(inputBuf, 'img', ext, vf.length ? { vf: vf.join(',') } : {})
 }
 
 /**

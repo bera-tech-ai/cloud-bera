@@ -1925,20 +1925,6 @@ const handleMessage = async (conn, rawMsg) => {
                     return
                 }
 
-                // ══ AGENT: STICKER → IMAGE (uses tojpeg.js plugin) ═══════════════
-                if (intent === 'sticker_to_img') {
-                    try {
-                        const toImgPlugin = require('../Plugins/tojpeg')
-                        const extCtx = {
-                            conn, jid: chat, from: sender, reply, react, isOwner, isAdmin, isGroup: m.isGroup,
-                            groupId: m.isGroup ? chat : null, mentionedJid: m.mentionedJid || [],
-                            contextInfo: m.msg?.contextInfo || {},
-                            safeSend: (j, c, o) => conn.sendMessage(j, c, o || {}), sender, prefix,
-                        }
-                        await toImgPlugin.run(conn, m, [], extCtx)
-                    } catch(e) { await react('❌'); await reply('❌ Convert error: ' + e.message) }
-                    return
-                }
 
                 // ══ AGENT: WA PROFILE INFO (uses whatsappprofile.js plugin) ══════
                 if (intent === 'wa_profile') {
@@ -2959,28 +2945,7 @@ const handleMessage = async (conn, rawMsg) => {
                     return
                 }
 
-                // ══ STICKER TOOLS ════════════════════════════════════════════
-                if (intent === 'make_sticker') {
-                    const sticSrc = m.quoted || (m.message && m.message.imageMessage ? m : null)
-                    if (!sticSrc) { await reply('📸 Quote or send an image and say: *Bera make sticker*'); return }
-                    try {
-                        await react('🎭')
-                        const buf = await conn.downloadMediaMessage(sticSrc)
-                        await conn.sendMessage(chat, { sticker: buf }, { quoted: m })
-                    } catch(e) { await reply('❌ ' + e.message) }
-                    return
-                }
 
-                if (intent === 'sticker_to_img') {
-                    const sticSrc2 = m.quoted
-                    if (!sticSrc2 || !(sticSrc2.message && sticSrc2.message.stickerMessage)) { await reply('🎭 Quote a sticker and say: *Bera convert sticker to image*'); return }
-                    try {
-                        await react('🖼️')
-                        const buf = await conn.downloadMediaMessage(sticSrc2)
-                        await conn.sendMessage(chat, { image: buf, caption: '🖼️ Here you go!' }, { quoted: m })
-                    } catch(e) { await reply('❌ ' + e.message) }
-                    return
-                }
                 // ══ AI TOGGLE (natural language) ════════════════════════
                 if (intent === 'ai_on' || intent === 'ai_off' || intent === 'ai_status') {
                     if (!isOwner) { await reply('❌ Owner only.'); return }

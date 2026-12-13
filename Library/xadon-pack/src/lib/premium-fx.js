@@ -85,56 +85,6 @@ async function ttsBuffer(text, lang = 'en') {
   return Buffer.from(await r.arrayBuffer());
 }
 
-// ---------- 3. HIDDEN STICKER PACK (generated color/shape pack) ----------
-const PACK_COLORS = [
-  { name: 'Red', r: 220, g: 0, b: 0 }, { name: 'Yellow', r: 255, g: 210, b: 0 },
-  { name: 'Green', r: 0, g: 180, b: 70 }, { name: 'Blue', r: 0, g: 110, b: 220 },
-  { name: 'Purple', r: 150, g: 50, b: 200 }, { name: 'Orange', r: 255, g: 120, b: 0 },
-];
-async function hiddenPack(sock, chat, { name, colors, quoted } = {}) {
-  const { prepareWAMessageMedia, generateWAMessageFromContent, generateMessageID, proto } = baileys();
-  need(typeof sock.waUploadToServer === 'function', 'media upload');
-  let sharp = null;
-  try { sharp = require('sharp'); } catch { throw new Error('sharp (sticker art)'); }
-  const palette = Array.isArray(colors) && colors.length ? colors : PACK_COLORS;
-  const stickers = [];
-  let packMedia = null;
-  for (const color of palette.slice(0, 12)) {
-    const webp = await sharp({ create: { width: 512, height: 512, channels: 4, background: { r: color.r, g: color.g, b: color.b, alpha: 1 } } }).webp({ quality: 90 }).toBuffer();
-    const media = await prepareWAMessageMedia({ sticker: webp, mimetype: 'image/webp' }, { upload: sock.waUploadToServer });
-    need(media?.stickerMessage, 'sticker upload');
-    if (!packMedia) packMedia = media.stickerMessage;
-    stickers.push({ fileName: `${crypto.randomUUID()}.webp`, isAnimated: false, emojis: [''], accessibilityLabel: color.name || 'XADON', isLottie: false, mimetype: 'image/webp' });
-  }
-  const pack = proto.Message.StickerPackMessage.fromObject({
-    stickerPackId: crypto.randomUUID(), name: name || `${botName()} Colors`, publisher: botName(), stickers,
-    fileLength: packMedia.fileLength, fileSha256: packMedia.fileSha256, fileEncSha256: packMedia.fileEncSha256,
-    mediaKey: packMedia.mediaKey, directPath: packMedia.directPath, contextInfo: {},
-    packDescription: `${botName()} sticker pack`, mediaKeyTimestamp: packMedia.mediaKeyTimestamp,
-    stickerPackSize: packMedia.fileLength, stickerPackOrigin: 2,
-  });
-  const msgId = typeof generateMessageID === 'function' ? generateMessageID() : `${Date.now()}`;
-  const msg = generateWAMessageFromContent(chat, { stickerPackMessage: pack }, { userJid: quoted?.sender || undefined, messageId: msgId });
-  await sock.relayMessage(chat, msg.message, {
-    messageId: msg.key.id,
-    additionalNodes: [{ tag: 'biz', attrs: {}, content: [{ tag: 'interactive', attrs: { type: 'native_flow', v: '1' }, content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }] }] }],
-  });
-  return stickers.length;
-}
-// fallback: send generated stickers one by one (works everywhere)
-async function packAsStickers(sock, chat, { colors, quoted } = {}) {
-  let sharp = null;
-  try { sharp = require('sharp'); } catch { throw new Error('sharp (sticker art)'); }
-  const palette = Array.isArray(colors) && colors.length ? colors : PACK_COLORS;
-  let n = 0;
-  for (const color of palette.slice(0, 6)) {
-    const webp = await sharp({ create: { width: 512, height: 512, channels: 4, background: { r: color.r, g: color.g, b: color.b, alpha: 1 } } }).webp({ quality: 90 }).toBuffer();
-    await sock.sendMessage(chat, { sticker: webp }, quoted ? { quoted } : undefined);
-    n++;
-  }
-  return n;
-}
-
 // ---------- 4. META-STYLE RICH TABLE (markdown + table + code) ----------
 const KW = /\b(await|export|import|throw|try|catch|finally|new|delete|do|while|if|else|switch|case|default|for|each|in|of|with|async|class|const|extends|function|let|this|typeof|var|void|break|continue|return|yield)\b/y;
 const STR = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/y;
@@ -181,13 +131,6 @@ async function richText(sock, chat, text, { quoted, mentions } = {}) {
   } catch {
     await sock.sendMessage(chat, { text: `◈ ${botName()}\n\n${text}`, mentions }, quoted ? { quoted } : undefined);
   }
-}
-
-// ---------- 5. STICKER-PACK RELAY (Furina-style: named pack payload) ----------
-// (Re-coded: builds a pack payload from generated art since foreign packs
-// can't be re-uploaded. Same wire shape, same hidden-pack UX.)
-async function namedPackRelay(sock, chat, { name, publisher, description, colors, quoted } = {}) {
-  return hiddenPack(sock, chat, { name: name || `${botName()} Pack`, colors, quoted });
 }
 
 // ---------- 6. WA-IN-WA WEBVIEW (mini HTML app rendered inside chat) ----------
@@ -271,6 +214,6 @@ async function aiRich(sock, chat, { heading, table, text, quoted } = {}) {
 
 module.exports = {
   META_JID, THEME_IDS, relayInteractive, carousel, fakeQuoted, ttsBuffer,
-  hiddenPack, packAsStickers, namedPackRelay, tokenize, richTable, richText,
+  tokenize, richTable, richText,
   webAppMessage, webApp, sendGroupStatus, trackId, clearIds, chatTheme, aiRich,
 };

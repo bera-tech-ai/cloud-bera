@@ -51,14 +51,12 @@ test('describeChatMedia: a plain image goes to vision as-is', async () => {
     assert.equal(lastVisionBuffer, jpeg)
 })
 
-test('describeChatMedia: a sticker webp is converted to JPEG first', async () => {
-    const sharp = require('sharp')
-    const webp = await sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 200, g: 0, b: 0 } } }).webp().toBuffer()
+test('describeChatMedia: a sticker webp goes to vision as-is (sharp removed)', async () => {
+    const webp = Buffer.from([0x52, 0x49, 0x46, 0x46, 1, 2, 3])
     visionImpl = async () => ({ success: true, result: 'a red square sticker' })
     const out = await describeChatMedia(connWith(webp), { mtype: 'stickerMessage', msg: {}, mimetype: 'image/webp', key: {}, message: {} })
     assert.equal(out.kind, 'sticker')
-    assert.equal(lastVisionBuffer[0], 0xff)
-    assert.equal(lastVisionBuffer[1], 0xd8)
+    assert.equal(lastVisionBuffer, webp)
 })
 
 test('describeChatMedia: a GIF contributes a real frame', { timeout: 30000 }, async () => {
