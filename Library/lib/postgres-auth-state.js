@@ -55,7 +55,7 @@ const decryptValue = (payload, encryptionKey, context, BufferJSON) => {
     return JSON.parse(plaintext, BufferJSON.reviver)
 }
 
-const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptionKey, legacyState, baileys, schema = null } = {}) => {
+const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptionKey, legacyState, baileys, schema = null, onMissingAppStateKey = null } = {}) => {
     if (!pool || typeof pool.query !== 'function') throw new Error('PostgreSQL pool is unavailable for WhatsApp auth storage.')
     if (!legacyState?.creds || !legacyState?.keys || typeof legacyState.saveCreds !== 'function') {
         throw new Error('A valid Baileys legacy auth state is required for startup and migration.')
@@ -157,7 +157,13 @@ const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptio
             // with type + id only, instead of dying silently later.
             if (String(type) === 'app-state-sync-key') {
                 for (const id of wanted) {
-                    if (out[id] == null) console.warn(`[DB] WhatsApp auth key missing: type=app-state-sync-key id=${id} (session sync cannot decode without it)`)
+                    if (out[id] == null) {
+                        console.warn(`[DB] WhatsApp auth key missing: type=app-state-sync-key id=${id} (session sync cannot decode without it)`)
+                        // Let the caller ask the phone to share the key
+                        // (APP_STATE_SYNC_KEY_REQUEST) instead of leaving
+                        // every sync collection parked forever.
+                        try { onMissingAppStateKey?.(id) } catch {}
+                    }
                 }
             }
             return out
@@ -187,6 +193,13 @@ const createPostgresAuthState = async ({ pool, sessionId = 'whatsapp', encryptio
                     }
                 }
                 if (client) await query('COMMIT')
+                // Proof in the logs that the phone's key share landed in
+                // the database (id only, never the value).
+                for (const [id, value] of Object.entries(data?.['app-state-sync-key'] || {})) {
+                    if (value !== null && value !== undefined) {
+                        console.log(`[DB] Stored app-state sync key id=${id}`)
+                    }
+                }
             } catch (error) {
                 if (client) await query('ROLLBACK').catch(() => {})
                 throw error
