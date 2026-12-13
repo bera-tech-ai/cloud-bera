@@ -1,4 +1,8 @@
-const sharp = require('sharp')
+// Optional: sharp's native binary may be missing/wrong-arch on some hosts
+// (BeraHost arm64 + --ignore-scripts). Never let it kill bot startup —
+// sticker conversion reports honestly if unavailable.
+let sharp = null
+try { sharp = require('sharp') } catch (e) { console.warn('[STICKER] sharp unavailable:', e.message) }
 const { exec } = require('child_process')
 const fs = require('fs')
 const path = require('path')
@@ -11,6 +15,7 @@ const makeSticker = async (buffer, mimetype = 'image/jpeg', packName = 'Bera AI'
         if (mimetype.includes('webp')) {
             webpBuffer = buffer
         } else if (mimetype.includes('image')) {
+            if (!sharp) return { success: false, error: 'Sticker conversion unavailable on this host (sharp native binary missing).' }
             webpBuffer = await sharp(buffer)
                 .resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
                 .webp({ quality: 80 })
