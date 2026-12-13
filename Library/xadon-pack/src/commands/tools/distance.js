@@ -1,6 +1,5 @@
 const axios = require('axios')
 let StaticMaps = null; try { StaticMaps = require('staticmaps'); } catch {}
-const sharp = require('sharp')
 const path = require('path')
 const fs = require('fs')
 
@@ -90,7 +89,7 @@ module.exports = {
                 width: 5
             })
 
-            map.addMarker({
+            if (fs.existsSync(PIN_PATH)) map.addMarker({
                 coord: [origin.lon, origin.lat],
                 img: PIN_PATH,
                 width: 32,
@@ -99,7 +98,7 @@ module.exports = {
                 offsetY: 32
             })
 
-            map.addMarker({
+            if (fs.existsSync(PIN_PATH)) map.addMarker({
                 coord: [dest.lon, dest.lat],
                 img: PIN_PATH,
                 width: 32,
@@ -223,5 +222,5 @@ async function ensurePinImage() {
         <circle cx="32" cy="26" r="10" fill="#FFFFFF"/>
     </svg>`
 
-    await sharp(Buffer.from(svg)).png().toFile(PIN_PATH)
+    fs.writeFileSync(PIN_PATH.replace(/\.png$/, '.svg'), svg) // sharp removed; pin svg kept for reference
 }

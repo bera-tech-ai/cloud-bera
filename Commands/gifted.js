@@ -908,18 +908,6 @@ const handle = async (m, { conn, command, args, reply, prefix, text }) => {
     }
 
     // ── STICKER SEARCH ────────────────────────────────────────────────────────
-    if (['stickersearch','stickerfind','findsticker'].includes(command)) {
-        if (!text) return reply(`Usage: *${prefix}stickerfind <keyword>*`)
-        await react(conn, m, '🎭')
-        const results = await gtStickerSearch(text)
-        if (!results) { await react(conn, m, '❌'); return reply(`❌ No stickers found for: *${text}*`) }
-        await react(conn, m, '✅')
-        const arr = Array.isArray(results) ? results : [results]
-        const first = arr[0]
-        const imgUrl = first?.url || first?.gif || first?.webp || (typeof first === 'string' ? first : null)
-        if (imgUrl) return conn.sendMessage(m.chat, { image: { url: imgUrl }, caption: `🎭 *Sticker: ${text}*` }, { quoted: m })
-        return reply(`🎭 *Stickers for "${text}":*\n${JSON.stringify(arr[0]).slice(0, 300)}`)
-    }
 
     // ── LYRICS V2 ─────────────────────────────────────────────────────────────
     if (['lyricsv2','altlyrics','lyrics2'].includes(command)) {
@@ -1201,7 +1189,6 @@ handle.command = [
     'unsplash','hqphoto','stockphoto',
     // NEW — Content Search
     'tiktoksearch','ttsearch','tiktokfind',
-    'stickersearch','stickerfind','findsticker',
     // NEW — Music / Lyrics
     'lyricsv2','altlyrics','lyrics2',
     'spotifylyrics','splyrics','splyr',

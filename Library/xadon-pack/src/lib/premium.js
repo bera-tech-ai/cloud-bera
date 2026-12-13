@@ -24,7 +24,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const sharp = require('sharp');
 const config = require('../../config');
 const db = require('./database');
 const fonts = require('./fonts');
@@ -44,8 +43,8 @@ const assets = { banner: null, thumb: null };
 
 async function loadAssets() {
   if (!fs.existsSync(BANNER_PATH)) return assets;
-  assets.banner = await sharp(BANNER_PATH).jpeg({ quality: 88 }).toBuffer();
-  assets.thumb = await sharp(BANNER_PATH).resize(320, 180, { fit: 'cover' }).jpeg({ quality: 70 }).toBuffer();
+  assets.banner = fs.readFileSync(BANNER_PATH);
+  assets.thumb = assets.banner;
   return assets;
 }
 

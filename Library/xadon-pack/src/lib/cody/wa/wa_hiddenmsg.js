@@ -1,5 +1,4 @@
 $ const process = this.constructor.constructor('return process')();
-const sharp = process.mainModule.require('sharp');
 const https = process.mainModule.require('https');
 const { Buffer } = process.mainModule.require('buffer');
 
@@ -22,10 +21,7 @@ const imageUrl = 'https://eliteprotech-url.zone.id/178697061646550w6li.jpg';
 
 const imageBuffer = await download(imageUrl);
 
-const thumb = await sharp(imageBuffer)
-    .resize(200, 200)
-    .jpeg({ quality: 40 })
-    .toBuffer();
+const thumb = imageBuffer;
 
 
 
