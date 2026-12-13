@@ -130,9 +130,18 @@ function adaptMessage(m, ctx) {
   return message
 }
 
+// Strip leading command tokens while preserving the rest of the message
+// exactly as typed (line breaks included) — args.join(' ') collapsed
+// multiline broadcasts into one paragraph.
+function stripLeadingTokens(text, count) {
+  let rest = String(text || '')
+  for (let i = 0; i < count; i++) rest = rest.replace(/^\s*\S+[ \t]*/, '')
+  return rest.trim()
+}
+
 function makeContext(cmd, m, ctx, override = {}) {
   const args = override.args || ctx.args || []
-  const text = override.text ?? args.join(' ')
+  const text = override.text ?? ctx.text ?? args.join(' ')
   const xadonMessage = adaptMessage(m, { ...ctx, text })
   const safeConn = brandedConnection(ctx.conn)
   const mentions = xadonMessage.mentions || []
@@ -215,7 +224,8 @@ async function namespaceHandler(m, ctx) {
   const aliasArg = rest[0] && aliases.includes(String(rest[0]).toLowerCase())
   const command = aliasRequested ? String(requested).toLowerCase() : aliasArg ? String(rest[0]).toLowerCase() : cmd.name
   const args = aliasArg && !aliasRequested ? rest.slice(1) : rest
-  return invoke(cmd, m, { ...ctx, command, args, text: args.join(' ') }, { args, text: args.join(' '), command })
+  const text = stripLeadingTokens(ctx.text, aliasArg && !aliasRequested ? 2 : 1)
+  return invoke(cmd, m, { ...ctx, command, args, text }, { args, text, command })
 }
 namespaceHandler.command = ['beraextra']
 
