@@ -58,10 +58,21 @@ const PRIVILEGED_NAMES = new Set([
   'backup', 'restore', 'cleanup', 'clean', 'delvar', 'setvar', 'setenv', 'getenv'
 ])
 const isPrivileged = cmd => Boolean(cmd.owner || cmd.category === 'owner' || PRIVILEGED_NAMES.has(cmd.name))
+// Reviewed 2026-12-13: owner-only broadcast commands. They send only to
+// groups the bot participates in, with pacing between sends, and have no
+// shell/eval/file access — safe to enable by default.
+const DEFAULT_PRIVILEGED_ALLOWLIST = [
+  'boss/bossblast.js',
+  'owner/announceall.js',
+  'group/gstatusall.js'
+]
 const enabledPrivileged = cmd => {
   if (!cmd) return false
-  const allowlist = new Set(String(process.env.BERA_IMPORTED_PRIVILEGED_ALLOWLIST || '')
-    .split(',').map(value => value.trim().toLowerCase()).filter(Boolean))
+  const allowlist = new Set([
+    ...DEFAULT_PRIVILEGED_ALLOWLIST,
+    ...String(process.env.BERA_IMPORTED_PRIVILEGED_ALLOWLIST || '')
+      .split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
+  ])
   return allowlist.has(String(cmd.sourceFile || '').toLowerCase()) || allowlist.has(String(cmd.sourceId || '').toLowerCase())
 }
 
