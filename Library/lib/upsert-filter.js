@@ -34,17 +34,9 @@ const APPEND_FRESH_MS = 120 * 1000
 // plain chatter/history keeps the strict 120s window.
 const APPEND_TRIGGER_FRESH_MS = 30 * 60 * 1000
 
-const extractText = (msg) => {
-    const M = msg?.message || {}
-    const inner = M.ephemeralMessage?.message || M.viewOnceMessage?.message || M
-    return String(
-        inner.conversation
-        || inner.extendedTextMessage?.text
-        || inner.imageMessage?.caption
-        || inner.videoMessage?.caption
-        || ''
-    ).trim()
-}
+const { extractMessageText } = require('./message-content')
+
+const extractText = (msg) => extractMessageText(msg?.message).trim()
 
 // A message the owner clearly addressed to the bot: command prefix or
 // bera/agent trigger. Bot-sent cards/replies never match (they start

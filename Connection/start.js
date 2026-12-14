@@ -833,14 +833,20 @@ const startBot = async () => {
             const _jidKind = String(msg.key?.remoteJid || '').split('@')[1] || '?'
             // Preview only the owner's own text (self-chat diagnosis);
             // other people's message content stays out of the log.
+            const { extractMessageText, messageContentType } = require('../Library/lib/message-content')
+            const _mtype = messageContentType(msg.message)
             const _preview = msg.key?.fromMe
-                ? JSON.stringify(String(msg.message?.conversation || msg.message?.extendedTextMessage?.text || msg.message?.imageMessage?.caption || '').slice(0, 40))
+                ? JSON.stringify(extractMessageText(msg.message).slice(0, 40))
                 : '""'
             if (!shouldProcessUpsertMessage(type, msg)) {
-                console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
+                console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} mtype=${_mtype} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
                 continue
             }
-            console.log(`[INBOUND] type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
+            console.log(`[INBOUND] type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} mtype=${_mtype} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
+            // Protocol artifacts (history-sync notices, app-state key shares,
+            // revoke/edit notices) carry no user text; they only produced
+            // empty-text fromMe-guard noise in the handler.
+            if (_mtype === 'protocolMessage' || _mtype === 'senderKeyDistributionMessage') continue
             // Auto status view (default ON — see Library/lib/bot-settings.js)
             if (msg.key?.remoteJid === 'status@broadcast') {
                 const { getToggle } = require('../Library/lib/bot-settings')
