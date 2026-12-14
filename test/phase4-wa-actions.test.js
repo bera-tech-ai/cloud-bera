@@ -58,6 +58,13 @@ test('target resolution rejects groups as current chat and unknown targets', asy
     await assert.rejects(resolveTarget(conn, message(), '123'), /No valid WhatsApp recipient/)
 })
 
+test('target resolution falls back to current LID self-chat (2026-12-14)', async () => {
+    const self = message({ chat: '233620836974620@lid', sender: undefined, quoted: undefined, mentionedJid: [], message: {} })
+    assert.equal((await resolveTarget(conn, self, 'reply')).jid, '233620836974620@lid')
+    assert.equal((await resolveTarget(conn, self, 'me')).jid, '233620836974620@lid')
+    assert.equal((await resolveTarget(conn, self, 'this chat')).jid, '233620836974620@lid')
+})
+
 test('target resolution accepts LID identities without an onWhatsApp check', async () => {
     const m = message()
     const result = await resolveTarget(conn, m, '123456@lid')

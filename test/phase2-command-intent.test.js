@@ -36,6 +36,15 @@ test('voice mode parses "from now on use voice" and friends', () => {
     assert.deepEqual(parseVoiceMode('can you talk in voice'), { on: true })
 })
 
+test('voice mode parses audio phrasing with an until tail (2026-12-14)', () => {
+    assert.deepEqual(parseVoiceMode('Agent from now on reply with audio untill i say you reply with text'), { on: true })
+    assert.deepEqual(parseVoiceMode('from now on respond with audio until i say you respond with text'), { on: true })
+    assert.deepEqual(parseVoiceMode('reply with voice notes'), { on: true })
+    assert.deepEqual(parseVoiceMode('reply with text until i say reply with audio'), { on: false })
+    const { detectIntent } = require('../Library/router')
+    assert.equal(detectIntent('from now on reply with audio until i say you reply with text'), 'chat')
+})
+
 test('voice mode parses switching back to text', () => {
     assert.deepEqual(parseVoiceMode('use text again'), { on: false })
     assert.deepEqual(parseVoiceMode('stop using voice'), { on: false })

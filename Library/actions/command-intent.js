@@ -133,25 +133,33 @@ const parseViewOnceReveal = (input) => {
     return false
 }
 
-// "from now on use voice to communicate" / "talk to me in voice" — a
-// persistent reply mode, not a one-off voice note (that's parseSayInVoice).
-// Returns { on: true | false }. Checked before parseSayInVoice because
-// "speak to me in voice" reads as a mode request, not words to speak.
+// "from now on use voice to communicate" / "talk to me in voice" /
+// "from now on reply with audio until i say you reply with text" — a
+// persistent reply mode, not a one-off voice note (that's parseSayInVoice)
+// and never a send action. Returns { on: true | false }. Checked before
+// parseSayInVoice because "speak to me in voice" reads as a mode request,
+// not words to speak. "audio" and "voice note(s)" count as voice; an
+// "until i say ..." tail names the mode to switch BACK to later, so the
+// FIRST mode mentioned is the one being set now.
 const parseVoiceMode = (input) => {
     const text = stripTrigger(input)
-    if (/^(?:please\s+)?(?:from\s+now\s+on|starting\s+now|henceforth)\b.{0,40}\bvoice\b/i.test(text) ||
-        // Imperative about the bot's own replies only: the verb must be
-        // followed directly by "(to me) (in) voice". "talk about voice
-        // acting in kenya" is a topic, not a mode switch.
-        /^(?:please\s+)?(?:use|talk|answer|reply|respond|communicate|speak)(?:\s+to\s+me)?\s+(?:in\s+)?voice\b.{0,20}$/i.test(text) ||
-        /^(?:please\s+)?switch\s+to\s+voice\b/i.test(text) ||
-        /^(?:please\s+)?turn\s+voice\s+on\b/i.test(text) ||
-        /^(?:please\s+)?voice\s+mode\s+on\b/i.test(text) ||
-        /^(?:please\s+)?can\s+you\s+talk\s+in\s+voice\b/i.test(text)) return { on: true }
-    if (/^(?:please\s+)?(?:stop|disable|switch\s+off)\b.{0,30}\bvoice\b/i.test(text) ||
-        /^(?:please\s+)?turn\s+(?:voice\s+)?off\b/i.test(text) ||
-        /^(?:please\s+)?(?:back\s+to|switch\s+back\s+to|use|switch\s+to|talk\s+in|answer\s+in|reply\s+in)\s+text\b/i.test(text) ||
-        /^(?:please\s+)?voice\s+mode\s+off\b/i.test(text)) return { on: false }
+    const VOICE = '(?:voice(?:\\s+notes?)?|audio)'
+    // Imperative about the bot's own replies: "(from now on) reply/respond/
+    // answer/talk (to me) with|in|using audio|voice ..." — the mode word
+    // must follow the reply verb closely so topics ("talk about voice
+    // acting") and one-offs ("say hello in voice") never match.
+    const replyVerb = new RegExp(`^(?:please\\s+)?(?:from\\s+now\\s+on\\s+|starting\\s+now\\s+|henceforth\\s+)?(?:use|talk|answer|reply|respond|communicate|speak)(?:\\s+to\\s+me)?\\s+(?:with\\s+|in\\s+|using\\s+)?(${VOICE}|text)\\b`, 'i')
+    const verbMatch = text.match(replyVerb)
+    if (verbMatch) return { on: !/^text$/i.test(verbMatch[1]) }
+    if (new RegExp(`^(?:please\\s+)?(?:from\\s+now\\s+on|starting\\s+now|henceforth)\\b.{0,40}\\b${VOICE}\\b`, 'i').test(text) ||
+        new RegExp(`^(?:please\\s+)?switch\\s+to\\s+${VOICE}\\b`, 'i').test(text) ||
+        new RegExp(`^(?:please\\s+)?turn\\s+${VOICE}\\s+on\\b`, 'i').test(text) ||
+        new RegExp(`^(?:please\\s+)?${VOICE}\\s+mode\\s+on\\b`, 'i').test(text) ||
+        new RegExp(`^(?:please\\s+)?can\\s+you\\s+(?:talk|reply|respond|answer)\\s+(?:with\\s+|in\\s+)?${VOICE}\\b`, 'i').test(text)) return { on: true }
+    if (new RegExp(`^(?:please\\s+)?(?:stop|disable|switch\\s+off)\\b.{0,30}\\b${VOICE}\\b`, 'i').test(text) ||
+        new RegExp(`^(?:please\\s+)?turn\\s+(?:${VOICE}\\s+)?off\\b`, 'i').test(text) ||
+        /^(?:please\s+)?(?:back\s+to|switch\s+back\s+to|switch\s+to)\s+text\b/i.test(text) ||
+        new RegExp(`^(?:please\\s+)?${VOICE}\\s+mode\\s+off\\b`, 'i').test(text)) return { on: false }
     return null
 }
 

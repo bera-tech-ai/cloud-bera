@@ -2,6 +2,15 @@ const detectIntent = (text) => {
     if (!text) return 'chat'
     const t = text.toLowerCase().trim()
 
+    // ── Reply-mode preference ("from now on reply with audio until i say
+    // you reply with text") — a preference, never a send action. The
+    // send_pm patterns below read "reply ... text" as send-to-recipient
+    // and rejected it in self-chat (2026-12-14). Route to chat so
+    // beraai preDispatch sets the voice-mode preference.
+    try {
+        if (require('./actions/command-intent').parseVoiceMode(t)) return 'chat'
+    } catch {}
+
     // ── Sky Hosting — PRIORITY (must be first, URL contains "github" which would match github catch-all) ──
     if (/sky.?host/i.test(t) ||
         /\b(to|on|via)\s+sky(-hosting)?\b/i.test(t) ||
