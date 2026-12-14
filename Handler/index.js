@@ -13,6 +13,7 @@ const referents = require('../Library/lib/referents')
 const agentDispatch = require('../Library/lib/agent-dispatch')
 const { buildCommandMap: buildRegistryMap, RegistryCollisionError } = require('../Library/lib/command-registry')
 const { groupGuardEnabled, getToggle, setToggle } = require('../Library/lib/bot-settings')
+const { unwrapMessageContent } = require('../Library/lib/message-content')
 
 const delay = (ms) => new Promise(r => setTimeout(r, ms))
 
@@ -134,8 +135,11 @@ const cardConnection = (conn, message, title, subtitle) => new Proxy(conn, {
 
 const smsg = (conn, m) => {
     if (!m) return m
-    const M = m.message
-    if (!M) return m
+    // Unwrap deviceSentMessage/ephemeral/viewOnce/etc. — the owner's own
+    // self-chat messages arrive wrapped, and reading the wrapper directly
+    // yields m.text="" so the fromMe guard drops real commands.
+    const M = unwrapMessageContent(m.message)
+    if (!m.message) return m
 
     m.mtype = Object.keys(M).find(k => k !== 'messageContextInfo') || ''
     m.msg = M[m.mtype] || {}
