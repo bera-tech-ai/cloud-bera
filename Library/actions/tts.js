@@ -161,9 +161,8 @@ const resolveFfmpegBin = () => {
     // BeraHost installs with --ignore-scripts, so ffmpeg-static's
     // postinstall download never runs and its binary path ENOENTs
     // (voice replies generated audio, then died converting to Opus —
-    // deployment 26 log 2026-12-14). @ffmpeg-installer ships the binary
-    // inside per-platform optional packages, no install script needed.
-    // Only return a path that actually exists; else system ffmpeg.
+    // deployment 26 log 2026-12-14). Only return a path that actually
+    // exists; else system ffmpeg (ensureFfmpegBin verifies/downloads).
     try {
         const installerPath = require('@ffmpeg-installer/ffmpeg').path
         if (installerPath && fs.existsSync(installerPath)) return installerPath
@@ -172,7 +171,46 @@ const resolveFfmpegBin = () => {
         const staticPath = require('ffmpeg-static')
         if (staticPath && fs.existsSync(staticPath)) return staticPath
     } catch {}
+    const cached = path.join(os.tmpdir(), 'bera-ffmpeg', 'ffmpeg')
+    if (fs.existsSync(cached)) return cached
     return 'ffmpeg'
+}
+
+// Async guarantee of a working ffmpeg: bundled/system if present, else
+// download the single-binary static build (same source ffmpeg-static
+// uses) into /tmp once. Adding a binary-shipping dependency instead
+// froze BeraHost installs mid-download (2026-12-14), so this stays
+// runtime-only and never blocks deploy/startup.
+let _ffmpegPromise = null
+const ensureFfmpegBin = () => {
+    if (_ffmpegPromise) return _ffmpegPromise
+    _ffmpegPromise = (async () => {
+        const resolved = resolveFfmpegBin()
+        if (resolved !== 'ffmpeg') return resolved
+        try {
+            await execFileAsync('ffmpeg', ['-version'], { timeout: 5000 })
+            return 'ffmpeg'
+        } catch {}
+        const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+        const platform = process.platform === 'darwin' ? 'darwin' : 'linux'
+        const url = `https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-${platform}-${arch}.gz`
+        const dir = path.join(os.tmpdir(), 'bera-ffmpeg')
+        fs.mkdirSync(dir, { recursive: true })
+        const dest = path.join(dir, 'ffmpeg')
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 120000)
+        try {
+            const response = await fetch(url, { signal: controller.signal })
+            if (!response.ok) throw new Error(`ffmpeg download failed (${response.status})`)
+            const gz = Buffer.from(await response.arrayBuffer())
+            fs.writeFileSync(dest, require('zlib').gunzipSync(gz))
+            fs.chmodSync(dest, 0o755)
+        } finally { clearTimeout(timer) }
+        await execFileAsync(dest, ['-version'], { timeout: 10000 })
+        console.log('[TTS] Downloaded static ffmpeg to', dest)
+        return dest
+    })().catch((e) => { _ffmpegPromise = null; throw e })
+    return _ffmpegPromise
 }
 
 const splitOrpheusChunks = (text, maxChars = ORPHEUS_CHUNK_CHARS) => {
@@ -240,7 +278,7 @@ const fetchOrpheusWav = async (content, tempDir) => {
     const listFile = path.join(tempDir, 'orpheus-concat.txt')
     fs.writeFileSync(listFile, files.map(file => `file '${file}'`).join('\n'))
     const outFile = path.join(tempDir, 'orpheus-joined.wav')
-    const ffmpegBin = resolveFfmpegBin()
+    const ffmpegBin = await ensureFfmpegBin()
     const concatArgs = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile]
     try {
         await execFileAsync(ffmpegBin, [...concatArgs, '-c', 'copy', outFile], { timeout: 30000, maxBuffer: 1024 * 1024 })
@@ -368,7 +406,7 @@ const fetchTts = async (text, lang = 'en') => {
             sourceIsConcat = true
         }
         const outputFile = path.join(tempDir, 'voice.ogg')
-        const ffmpegBin = resolveFfmpegBin()
+        const ffmpegBin = await ensureFfmpegBin()
         const inputArgs = sourceIsConcat
             ? ['-f', 'concat', '-safe', '0', '-i', sourceFile]
             : ['-i', sourceFile]
@@ -384,4 +422,4 @@ const fetchTts = async (text, lang = 'en') => {
     }
 }
 
-module.exports = { fetchTts, VOICE_MAP, normalizeLanguage, resolveSpeechLanguage, toSpeechText, PIPER_VOICE_MAP, resolvePiper, fetchOrpheusWav, splitOrpheusChunks, ORPHEUS_CHUNK_CHARS, ORPHEUS_MAX_CHUNKS, resolveEdgeTts, fetchEdgeMp3, EDGE_SW_VOICE_DEFAULT, resolveFfmpegBin }
+module.exports = { fetchTts, VOICE_MAP, normalizeLanguage, resolveSpeechLanguage, toSpeechText, PIPER_VOICE_MAP, resolvePiper, fetchOrpheusWav, splitOrpheusChunks, ORPHEUS_CHUNK_CHARS, ORPHEUS_MAX_CHUNKS, resolveEdgeTts, fetchEdgeMp3, EDGE_SW_VOICE_DEFAULT, resolveFfmpegBin, ensureFfmpegBin }
