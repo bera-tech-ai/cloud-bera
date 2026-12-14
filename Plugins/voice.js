@@ -1,5 +1,8 @@
 'use strict'
-const { fetchTts, VOICE_MAP, normalizeLanguage } = require('../Library/actions/tts')
+const { fetchTts, VOICE_MAP, normalizeLanguage, ensureFfmpegBin } = require('../Library/actions/tts')
+// Prewarm ffmpeg in the background so the first voice reply is not
+// delayed by the one-time static-binary download on hosts without it.
+ensureFfmpegBin().catch((e) => console.error('[TTS] ffmpeg prewarm failed:', e?.message || e))
 
 const LANG_LABELS = {
     en: 'English', fr: 'French', sw: 'Swahili', sh: 'Sheng (Kenyan Sheng / English mix)', sheng: 'Sheng (Kenyan Sheng / English mix)', ar: 'Arabic',
