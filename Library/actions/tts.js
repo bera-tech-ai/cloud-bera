@@ -158,8 +158,21 @@ const ORPHEUS_CHUNK_CHARS = 200
 const ORPHEUS_MAX_CHUNKS = 3
 
 const resolveFfmpegBin = () => {
-    // Prefer the bundled ffmpeg-static binary; fall back to a system ffmpeg.
-    try { return require('ffmpeg-static') || 'ffmpeg' } catch { return 'ffmpeg' }
+    // BeraHost installs with --ignore-scripts, so ffmpeg-static's
+    // postinstall download never runs and its binary path ENOENTs
+    // (voice replies generated audio, then died converting to Opus —
+    // deployment 26 log 2026-12-14). @ffmpeg-installer ships the binary
+    // inside per-platform optional packages, no install script needed.
+    // Only return a path that actually exists; else system ffmpeg.
+    try {
+        const installerPath = require('@ffmpeg-installer/ffmpeg').path
+        if (installerPath && fs.existsSync(installerPath)) return installerPath
+    } catch {}
+    try {
+        const staticPath = require('ffmpeg-static')
+        if (staticPath && fs.existsSync(staticPath)) return staticPath
+    } catch {}
+    return 'ffmpeg'
 }
 
 const splitOrpheusChunks = (text, maxChars = ORPHEUS_CHUNK_CHARS) => {
@@ -371,4 +384,4 @@ const fetchTts = async (text, lang = 'en') => {
     }
 }
 
-module.exports = { fetchTts, VOICE_MAP, normalizeLanguage, resolveSpeechLanguage, toSpeechText, PIPER_VOICE_MAP, resolvePiper, fetchOrpheusWav, splitOrpheusChunks, ORPHEUS_CHUNK_CHARS, ORPHEUS_MAX_CHUNKS, resolveEdgeTts, fetchEdgeMp3, EDGE_SW_VOICE_DEFAULT }
+module.exports = { fetchTts, VOICE_MAP, normalizeLanguage, resolveSpeechLanguage, toSpeechText, PIPER_VOICE_MAP, resolvePiper, fetchOrpheusWav, splitOrpheusChunks, ORPHEUS_CHUNK_CHARS, ORPHEUS_MAX_CHUNKS, resolveEdgeTts, fetchEdgeMp3, EDGE_SW_VOICE_DEFAULT, resolveFfmpegBin }

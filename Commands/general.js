@@ -34,7 +34,7 @@ const config = require('../Config')
       const btnOn = _getBtnMode(chat)
       const fmtUp = s => { const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),mn=Math.floor((s%3600)/60); return d>0?d+'d '+h+'h '+mn+'m':h>0?h+'h '+mn+'m':mn+'m '+Math.floor(s%60)+'s' }
 
-      if (command==='ping') { const t=Date.now(); await reply('...'); return sb(conn,chat,{title:'\u26a1 Pong!',text:'\ud83c\udfd3 '+(Date.now()-t)+'ms  \u23f1\ufe0f '+fmtUp(process.uptime()),footer:config.botName,buttons:[{id:p+'menu',text:'\ud83d\udccb Menu'},{id:p+'status',text:'\ud83d\udcca Status'}]}) }
+      if (command==='ping') { const t=Date.now(); return sb(conn,chat,{title:'\u26a1 Pong!',text:'\ud83c\udfd3 '+(Date.now()-t)+'ms  \u23f1\ufe0f '+fmtUp(process.uptime()),footer:config.botName,buttons:[{id:p+'menu',text:'\ud83d\udccb Menu'},{id:p+'status',text:'\ud83d\udcca Status'}]}) }
       if (command==='uptime'||command==='up') return reply('\u23f1\ufe0f *Uptime:* '+fmtUp(process.uptime()))
 
       if (['status','dashboard','botstat'].includes(command)) {
