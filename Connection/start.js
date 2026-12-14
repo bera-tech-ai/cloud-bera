@@ -295,6 +295,7 @@ const startBioLoop = (conn) => {
 }
 
 let reminderLoopStarted = false
+let _bannerShown = false
 
 // Persistent reminders live in global.db.data.reminders and are delivered by
 // Library/actions/reminders.js. The old inline loop only fired one-time
