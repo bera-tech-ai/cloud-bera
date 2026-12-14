@@ -8,7 +8,13 @@ const fs = require('fs')
 const os = require('os')
 
 let ffmpeg
-try { ffmpeg = require('fluent-ffmpeg') } catch { ffmpeg = null }
+try {
+    ffmpeg = require('fluent-ffmpeg')
+    // Same binary resolution as TTS: ffmpeg-static's postinstall never
+    // runs on BeraHost (--ignore-scripts), so point fluent-ffmpeg at a
+    // binary that actually exists.
+    ffmpeg.setFfmpegPath(require('./tts').resolveFfmpegBin())
+} catch { ffmpeg = null }
 
 
 const tmpDir = os.tmpdir()
