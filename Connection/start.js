@@ -599,7 +599,11 @@ const startBot = async () => {
         connectTimeoutMs:   90000,    // 90s gives more time before 408
         defaultQueryTimeoutMs: 30000,
         retryRequestDelayMs: 250,
-        maxMsgRetryCount: 3,
+        maxMsgRetryCount: 5,
+        // Bad MAC / no-matching-session on the owner's own LID (2026-12-14):
+        // let Baileys delete and recreate a broken Signal session on retry
+        // instead of failing decrypt forever.
+        enableAutoSessionRecreation: true,
     })
 
     // Track for proper teardown — MUST be set before any listeners are added
@@ -871,6 +875,28 @@ const startBot = async () => {
             const _preview = msg.key?.fromMe
                 ? JSON.stringify(extractMessageText(msg.message).slice(0, 40))
                 : '""'
+            if (msg.key?.fromMe && !msg.message && _jidKind === 'lid') {
+                console.log(`[INBOUND] dropped type=${type} fromMe=true jid=lid mtype=${_mtype} age=${_ageS}s hasMsg=false text=""`)
+                const now = Date.now()
+                if (!global._ownSessionClearAt || now - global._ownSessionClearAt > 600000) {
+                    global._ownSessionClearAt = now
+                    ;(async () => {
+                        try {
+                            const ids = {}
+                            for (const j of [conn.user?.lid, conn.user?.id, msg.key.remoteJid].filter(Boolean)) {
+                                const user = String(j).split('@')[0].split(':')[0]
+                                ids[user] = null
+                                ids[`${user}.0`] = null
+                            }
+                            await state.keys.set({ session: ids })
+                            console.log('[SESSION] Cleared broken own LID/PN signal sessions; re-asserting')
+                            const own = [conn.user?.id, conn.user?.lid].filter(Boolean)
+                            if (own.length) await conn.assertSessions(own, true)
+                        } catch (e) { console.log('[SESSION] own-session clear failed: ' + e.message) }
+                    })()
+                }
+                continue
+            }
             if (!shouldProcessUpsertMessage(type, msg)) {
                 console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} mtype=${_mtype} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
                 continue
