@@ -316,13 +316,18 @@ const resolveTarget = async (conn, m, spec, options = {}) => {
     const quoted = m?.quoted?.sender || m?.quoted?.key?.participant || m?.quoted?.key?.participantAlt
     const mentioned = m?.mentionedJid?.[0] || m?.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0]
     let jid = value.includes('@') ? normalizeJid(value) : null
-    if (!jid && ['reply', 'quoted', 'replied', 'this user', 'replied user'].includes(lower)) jid = quoted
-    if (!jid && ['tag', 'tagged', 'mention', 'mentioned', 'tagged user'].includes(lower)) jid = mentioned
-    if (!jid && ['this pm', 'this chat', 'current pm', 'private chat'].includes(lower)) {
-        if (m?.isGroup || !m?.chat || m.chat.endsWith('@g.us')) throw new Error('The current chat is a group, not a private chat.')
-        jid = m.chat
+    // Current-chat fallback: in a private/self chat the chat JID itself is
+    // the recipient — including LID-addressed self-chat, where quoted/
+    // mentioned/sender may all be absent (2026-12-14 REJECTED card).
+    const currentChat = m?.chat || m?.key?.remoteJid || null
+    const privateChat = currentChat && !m?.isGroup && !currentChat.endsWith('@g.us') ? currentChat : null
+    if (!jid && ['reply', 'quoted', 'replied', 'this user', 'replied user'].includes(lower)) jid = quoted || privateChat
+    if (!jid && ['tag', 'tagged', 'mention', 'mentioned', 'tagged user'].includes(lower)) jid = mentioned || privateChat
+    if (!jid && ['this pm', 'this chat', 'current pm', 'current chat', 'private chat', 'here'].includes(lower)) {
+        if (!privateChat) throw new Error('The current chat is a group, not a private chat.')
+        jid = privateChat
     }
-    if (!jid && ['me', 'myself', 'owner'].includes(lower)) jid = m?.sender
+    if (!jid && ['me', 'myself', 'owner'].includes(lower)) jid = m?.sender || privateChat
     if (!jid && /^\+?[0-9]{7,15}$/.test(value)) jid = normalizeJid(value)
     if (!jid) {
         // Pronouns / referents (spec §3): "him/her/them", "that person",
