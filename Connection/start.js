@@ -606,6 +606,39 @@ const startBot = async () => {
     _activeConn   = conn
     global.conn   = conn
 
+    // ── Event-buffer safety flush + heartbeat (2026-12-14) ──────────────
+    // Live symptom: online + sync resynced, but fresh messages never
+    // arrived as 'notify' — they only surfaced as 'append' history replay
+    // after a restart, minutes old. Baileys buffers events during
+    // initial/offline sync and flushes on completion; if that completion
+    // signal is missed, events sit buffered indefinitely (only the 30s
+    // buffer-timeout auto-flush releases them, and it stops firing).
+    // A periodic flush is a no-op when not buffering, so run one every
+    // 15s and log when it actually releases something. The 60s heartbeat
+    // proves the process itself is alive in the log — gaps in heartbeat
+    // timestamps mean the host froze the process (Cloud Run throttling),
+    // which no socket config can fix.
+    if (!global._beraFlushTimer) {
+        let _hbTick = 0
+        global._beraFlushTimer = setInterval(() => {
+            try {
+                const c = _activeConn
+                if (!c) return
+                if (c.ev?.isBuffering?.()) {
+                    const flushed = c.ev.flush()
+                    console.log(`[BUFFER] safety flush released buffered events: ${flushed}`)
+                }
+                _hbTick += 1
+                if (_hbTick % 4 === 0) {
+                    const ageS = _lastConnActivityAt ? Math.round((Date.now() - _lastConnActivityAt) / 1000) : -1
+                    console.log(`[HEARTBEAT] online=${_isOnline} lastActivityAge=${ageS}s buffering=${!!c.ev?.isBuffering?.()}`)
+                    if (_isOnline) c.sendPresenceUpdate?.('available').catch(() => {})
+                }
+            } catch {}
+        }, 15000)
+        global._beraFlushTimer.unref?.()
+    }
+
     let pairingRequested = false
 
     conn.ev.on('connection.update', async (update) => {
