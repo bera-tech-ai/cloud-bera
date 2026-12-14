@@ -1,3 +1,15 @@
+// Connection parity with the working bera-ai bot (deployment 23, verified
+// 2026-12-14: pairs, stays online, .ping answers, zero Bad MAC). The socket
+// lifecycle here intentionally matches bera-ai exactly: plain file auth
+// state (useMultiFileAuthState), fetchLatestBaileysVersion, no proxy agent,
+// no DB auth snapshot/lease, no watchdog, no event-buffer flushing, no
+// assertSessions/resyncAppState self-heal, no Signal-session clearing, and
+// bera-ai's simple reconnect delays (401 clear+3s, 515 8s, 408 6s, else 5s).
+// Cloud-bera's extra machinery around that socket (Postgres bot state,
+// reminders, monitor, online card, inbound logging, fresh append self-chat)
+// is kept; it does not touch the connection. NOTE: file auth means a fresh
+// deployment directory needs a fresh pairing code — the old DB-stored
+// session is no longer read.
 try { require('../setenv') } catch (_) { /* setenv.js is optional — env vars may be injected by host */ }
 
 const http = require('http')
@@ -7,7 +19,6 @@ const {
     useMultiFileAuthState,
     DisconnectReason,
     fetchLatestBaileysVersion,
-    fetchLatestWaWebVersion,
     makeCacheableSignalKeyStore,
     jidNormalizedUser
 } = require('@whiskeysockets/baileys')
@@ -19,17 +30,9 @@ const chalk = require('chalk')
 const readline = require('readline')
 
 const axios = require('axios')
-const {
-    initDb,
-    saveSession,
-    acquireSessionLease,
-    heartbeatSessionLease,
-    releaseSessionLease
-} = require('../Database')
+const { initDb } = require('../Database')
 const { handleMessage, handleGroupEvents, handleAntiDelete, handleAntiEdit } = require('../Handler')
-const { heartbeatSessionLeaseWithRetry } = require('../Library/lib/session-lease')
 const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
-const { createAppStateKeyRecovery } = require('../Library/lib/app-state-key-recovery')
 const config = require('../Config')
 
 let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir || './session')
@@ -37,7 +40,7 @@ let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir
 // making "online but receiving nothing" undiagnosable (2026-12-09).
 // Default warn so crypto/delivery failures surface; BERA_WA_LOG_LEVEL
 // overrides (silent|error|warn|info|debug).
-const logger = pino({ level: process.env.BERA_WA_LOG_LEVEL || 'warn' })
+const logger = pino({ level: process.env.BERA_WA_LOG_LEVEL || 'silent' })
 
 // Some BeraHost runtimes expose /persistent in configuration but mount it
 // read-only or not at all. Prefer the configured directory, then fall back to
@@ -57,34 +60,7 @@ const PHONE_FILE = path.join(SESSION_DIR, '.phone')
 // ── Socket lifecycle tracking — prevents dual-socket crypto conflicts ──────
 let _activeConn    = null
 let _reconnecting  = false
-let _starting      = false
-let _disconnectStreak = 0
-let _bannerShown   = false
-let _sessionLeaseId = null
-let _sessionLeaseTimer = null
-let _sessionLeaseHeld = false
-let _shutdownStarted = false
-let _isOnline          = false
-let _lastConnActivityAt = Date.now()
-let _watchdogTimer     = null
-let _probeFailures     = 0
-let _lastProbeAt       = 0
-let _probeInFlight     = false
-let _authKeys          = null
 
-// If the phone never shares the app-state sync key after pairing, every
-// sync collection parks on "failed to find key ... to decode mutation"
-// and nothing asks again. This recovery requests the key from the phone
-// (APP_STATE_SYNC_KEY_REQUEST) and resyncs when it arrives.
-const _appStateKeyRecovery = createAppStateKeyRecovery({
-    getConn: () => _activeConn,
-    hasKey: async id => {
-        if (!_authKeys) return false
-        const found = await _authKeys.get('app-state-sync-key', [id])
-        return found?.[id] != null
-    },
-    log: msg => console.log(chalk.yellow(msg))
-})
 
 const closeActiveConn = async () => {
     if (!_activeConn) return
@@ -97,91 +73,18 @@ const closeActiveConn = async () => {
     await new Promise(r => setTimeout(r, 800))
 }
 
-const databaseAuthEnabled = () => /^(1|true|yes)$/i.test(process.env.BERA_DB_AUTH_STATE || '')
-const databaseLeaseEnabled = () => /^(1|true|yes)$/i.test(process.env.BERA_DB_SESSION_LEASE || '')
 
 const scheduleReconnect = (delayMs = 5000) => {
-    if (_reconnecting || _starting || _shutdownStarted) return
+    if (_reconnecting) return
     _reconnecting = true
     setTimeout(async () => {
         _reconnecting = false
         await closeActiveConn()
-        runStartBot()
-    }, delayMs)
-}
-
-// Single entry point for (re)starting the socket. _starting stays true
-// until startBot settles so the watchdog cannot launch a second,
-// concurrent startBot (dual sockets = crypto conflicts) while a slow
-// start (DB init, version fetch) is still in flight. A start that
-// hangs outright is worse than a crash: after START_TIMEOUT_MS the
-// process exits and the supervisor (systemd Restart=always / BeraHost)
-// revives it cleanly instead of the bot sitting offline-but-alive.
-const START_TIMEOUT_MS = 150000
-const runStartBot = () => {
-    if (_starting || _shutdownStarted) return
-    _starting = true
-    const hangTimer = setTimeout(() => {
-        console.error(`[FATAL] startBot did not settle within ${START_TIMEOUT_MS / 1000}s — exiting for supervisor restart`)
-        process.exit(1)
-    }, START_TIMEOUT_MS)
-    hangTimer.unref?.()
-    startBot()
-        .catch(e => {
+        startBot().catch(e => {
             console.error('[FATAL]', e.message)
-            // Never let the retry chain die: a failed start (e.g. the
-            // database briefly unreachable during a network hiccup)
-            // schedules another attempt instead of leaving the bot
-            // offline until a manual restart.
-            _starting = false
-            clearTimeout(hangTimer)
-            scheduleReconnect(15000)
-            return
+            setTimeout(() => startBot().catch(() => {}), 10000)
         })
-        .finally(() => {
-            _starting = false
-            clearTimeout(hangTimer)
-        })
-}
-
-// ── Connection watchdog ─────────────────────────────────────────────────────
-// Polls the pure decision in Library/lib/reconnect-watchdog.js every
-// 30s and acts on it: 'reconnect' forces a reconnect; 'probe' actively
-// checks a socket that claims to be online but has been silent — the
-// half-open case that stalled the bot on 2026-11-27 ~09:32 EAT, where
-// no 'close' ever fired, _isOnline stayed true, and the old decision
-// ("online → never reconnect") could not see the failure. A failed
-// probe is only a suspicion; two in a row force the reconnect, and a
-// successful probe counts as activity, so a healthy-but-quiet bot is
-// probed once per silence window and otherwise left alone. Started
-// once, from startBot.
-const ensureConnectionWatchdog = () => {
-    if (_watchdogTimer) return
-    const { watchdogAction, probeSocket } = require('../Library/lib/reconnect-watchdog')
-    _watchdogTimer = setInterval(async () => {
-        try {
-            const action = watchdogAction({ isOnline: _isOnline, reconnecting: _reconnecting || _starting, shuttingDown: _shutdownStarted, lastActivityAt: _lastConnActivityAt, probeFailures: _probeFailures, lastProbeAt: _lastProbeAt, now: Date.now() })
-            if (action === 'reconnect') {
-                console.warn('[WATCHDOG] Connection is dead or unreachable — forcing a reconnect')
-                _lastConnActivityAt = Date.now()
-                _probeFailures = 0
-                scheduleReconnect(1000)
-            } else if (action === 'probe' && !_probeInFlight) {
-                _probeInFlight = true
-                _lastProbeAt = Date.now()
-                const alive = await probeSocket(_activeConn)
-                _probeInFlight = false
-                if (alive) {
-                    _probeFailures = 0
-                    _lastConnActivityAt = Date.now()
-                } else {
-                    _probeFailures += 1
-                    console.warn(`[WATCHDOG] Liveness probe failed (${_probeFailures}) — a second failure will force a reconnect`)
-                }
-            }
-        } catch {}
-    }, 30000)
-    _watchdogTimer.unref?.()
+    }, delayMs)
 }
 
 // ── Suppress all internal crypto / pre-key / baileys noise ───────────────
@@ -419,7 +322,6 @@ const startReminderLoop = (conn) => {
 
 const startBot = async () => {
     if (!_bannerShown) { printBanner(); _bannerShown = true }
-    ensureConnectionWatchdog()
     await initDb()
 
     // Unified settings (Library/lib/bot-settings.js): deploy-time env vars
@@ -445,98 +347,8 @@ const startBot = async () => {
         if (restored) console.log(`[DB] Restored ${restored} pending confirmation token(s)`)
     } catch (error) { console.error('[DB] Could not restore pending confirmations:', error.message) }
 
-    const authSessionId = process.env.BERA_AUTH_SESSION_ID || global.db.tenantId || 'whatsapp'
-    if (global.db.provider === 'postgresql' && databaseLeaseEnabled()) {
-        const lease = await acquireSessionLease(authSessionId)
-        if (!lease.acquired) {
-            beraLog.err(`Duplicate WhatsApp session blocked: ${authSessionId} is already active in another Bera process (lease heartbeat ${lease.heartbeatAgeSeconds ?? '?'}s ago, TTL ${lease.ttlSeconds}s).`)
-            beraLog.warn('Stop the other deployment or use a different BERA_TENANT_ID (or BERA_AUTH_SESSION_ID) before starting this bot.')
-            process.exitCode = 1
-            setTimeout(() => process.exit(1), 250)
-            return null
-        }
-
-        _sessionLeaseId = authSessionId
-        _sessionLeaseHeld = true
-        if (!_sessionLeaseTimer) {
-            const intervalMs = Math.max(10000, Math.floor((lease.ttlSeconds * 1000) / 3))
-            // Retries can outlast one interval (max ~31s of backoff vs a
-            // 30s interval at the default 90s TTL): never run two
-            // heartbeats concurrently — skip a tick while one is in flight.
-            let leaseHeartbeatInFlight = false
-            _sessionLeaseTimer = setInterval(async () => {
-                if (leaseHeartbeatInFlight) return
-                leaseHeartbeatInFlight = true
-                try {
-                    const result = await heartbeatSessionLeaseWithRetry(
-                        () => heartbeatSessionLease(_sessionLeaseId)
-                    )
-                    if (result.outcome === 'alive') return
-                    if (result.outcome === 'transient') {
-                        // Transient DB/network failure (e.g. a heartbeat
-                        // query timeout): the lease is NOT proven lost, so
-                        // keep the timer running and try again next
-                        // interval instead of killing a healthy bot.
-                        // Exiting here looped the platform's auto-restart
-                        // into WhatsApp 429s (deployment 4, 2026-12-11).
-                        beraLog.warn(`Session lease heartbeat failed after ${result.attempts} attempts: ${result.error?.message}. Keeping the bot alive; will retry next interval.`)
-                        return
-                    }
-                    beraLog.err(`Lost database lease for WhatsApp session ${_sessionLeaseId}; stopping to prevent error 440.`)
-                    clearInterval(_sessionLeaseTimer)
-                    _sessionLeaseTimer = null
-                    process.exit(1)
-                } finally {
-                    leaseHeartbeatInFlight = false
-                }
-            }, intervalMs)
-            _sessionLeaseTimer.unref?.()
-        }
-    }
-
-    saveSession('whatsapp', { status: 'starting', sessionDir: SESSION_DIR, databaseProvider: global.db.provider, startedAt: Date.now() })
-
-    const fileAuthState = await useMultiFileAuthState(SESSION_DIR)
-    let { state, saveCreds } = fileAuthState
-    let clearAuthState = null
-    if (global.db.provider === 'postgresql' && databaseAuthEnabled()) {
-        const { createPostgresAuthState } = require('../Library/lib/postgres-auth-state')
-        const postgresAuthState = await createPostgresAuthState({
-            pool: global.db.pool,
-            sessionId: process.env.BERA_AUTH_SESSION_ID || 'whatsapp',
-            encryptionKey: process.env.BERA_SESSION_ENCRYPTION_KEY,
-            // Phase 4: same explicit schema as bera_state — the auth table
-            // must live next to the tenant rows, not in public.
-            schema: global.db.dbSchema,
-            onMissingAppStateKey: id => _appStateKeyRecovery.noteMissing(id),
-            legacyState: {
-                creds: state.creds,
-                keys: state.keys,
-                saveCreds
-            }
-        })
-        state = postgresAuthState.state
-        saveCreds = postgresAuthState.saveCreds
-        clearAuthState = postgresAuthState.clear
-        console.log(chalk.green(`[DB] Encrypted WhatsApp auth state enabled (session: ${postgresAuthState.sessionId})`))
-        // Boot check: warn now if the restored session is missing key types
-        // (deployment 4 died minutes after boot on a missing app-state-sync
-        // key) instead of failing later inside Baileys sync.
-        try { await postgresAuthState.verifyAuthState() } catch (error) {
-            console.warn(`[DB] WhatsApp auth check failed: ${error.message}`)
-        }
-    } else if (global.db.provider === 'postgresql') {
-        console.log(chalk.gray('[DB] WhatsApp auth state uses local session files (BERA_DB_AUTH_STATE is disabled)'))
-    }
-    // WhatsApp rejects the Baileys-repo version once it goes stale
-    // (connection closed with HTTP 405) — ask WhatsApp Web for the
-    // live version first and fall back to the Baileys version.
-    let version
-    try {
-        version = (await fetchLatestWaWebVersion({})).version
-    } catch (_) {
-        version = (await fetchLatestBaileysVersion()).version
-    }
+    const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR)
+    const { version } = await fetchLatestBaileysVersion()
 
     console.log(chalk.yellow(`[BOT] Using WA version ${version.join('.')}`))
 
@@ -564,24 +376,6 @@ const startBot = async () => {
         }
     }
 
-    // ── WhatsApp socket via the runtime egress proxy ──────────────────────
-    // Baileys' websocket connects directly by default, and direct wss
-    // stalls from a systemd service on this host (outbound 443 is
-    // intercepted; the handshake never completes — verified 2026-11-24:
-    // a raw ws timed out in 12s under systemd but opened instantly from
-    // a shell, while the same socket via a proxy agent opened in <1s).
-    // Route the socket through the egress proxy instead. The proxy URL
-    // comes from env (plain URL, no credentials stored here).
-    let waAgent = null
-    try {
-        const { HttpsProxyAgent } = require('https-proxy-agent')
-        const proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || 'http://hatch-egress-proxy:3128'
-        if (proxyUrl) waAgent = new HttpsProxyAgent(proxyUrl)
-    } catch (e) {
-        console.log(chalk.yellow(`[BOT] Proxy agent unavailable, direct socket: ${e.message}`))
-    }
-
-    _authKeys = state.keys
     const conn = makeWASocket({
         version,
         logger,
@@ -589,7 +383,6 @@ const startBot = async () => {
             creds: state.creds,
             keys: makeCacheableSignalKeyStore(state.keys, logger)
         },
-        agent: waAgent,
         printQRInTerminal: false,
         browser: ['Ubuntu', 'Chrome', '22.0.0'],
         markOnlineOnConnect: true,
@@ -599,55 +392,17 @@ const startBot = async () => {
         connectTimeoutMs:   90000,    // 90s gives more time before 408
         defaultQueryTimeoutMs: 30000,
         retryRequestDelayMs: 250,
-        maxMsgRetryCount: 5,
-        // Bad MAC / no-matching-session on the owner's own LID (2026-12-14):
-        // let Baileys delete and recreate a broken Signal session on retry
-        // instead of failing decrypt forever.
-        enableAutoSessionRecreation: true,
+        maxMsgRetryCount: 3,
     })
 
     // Track for proper teardown — MUST be set before any listeners are added
     _activeConn   = conn
     global.conn   = conn
 
-    // ── Event-buffer safety flush + heartbeat (2026-12-14) ──────────────
-    // Live symptom: online + sync resynced, but fresh messages never
-    // arrived as 'notify' — they only surfaced as 'append' history replay
-    // after a restart, minutes old. Baileys buffers events during
-    // initial/offline sync and flushes on completion; if that completion
-    // signal is missed, events sit buffered indefinitely (only the 30s
-    // buffer-timeout auto-flush releases them, and it stops firing).
-    // A periodic flush is a no-op when not buffering, so run one every
-    // 15s and log when it actually releases something. The 60s heartbeat
-    // proves the process itself is alive in the log — gaps in heartbeat
-    // timestamps mean the host froze the process (Cloud Run throttling),
-    // which no socket config can fix.
-    if (!global._beraFlushTimer) {
-        let _hbTick = 0
-        global._beraFlushTimer = setInterval(() => {
-            try {
-                const c = _activeConn
-                if (!c) return
-                if (c.ev?.isBuffering?.()) {
-                    const flushed = c.ev.flush()
-                    console.log(`[BUFFER] safety flush released buffered events: ${flushed}`)
-                }
-                _hbTick += 1
-                if (_hbTick % 4 === 0) {
-                    const ageS = _lastConnActivityAt ? Math.round((Date.now() - _lastConnActivityAt) / 1000) : -1
-                    console.log(`[HEARTBEAT] online=${_isOnline} lastActivityAge=${ageS}s buffering=${!!c.ev?.isBuffering?.()}`)
-                    if (_isOnline) c.sendPresenceUpdate?.('available').catch(() => {})
-                }
-            } catch {}
-        }, 15000)
-        global._beraFlushTimer.unref?.()
-    }
-
     let pairingRequested = false
 
     conn.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update
-        _lastConnActivityAt = Date.now()
 
         if (qr && phoneNumber && !pairingRequested) {
             pairingRequested = true
@@ -670,28 +425,21 @@ const startBot = async () => {
         }
 
         if (connection === 'close') {
-            _isOnline = false
             const err        = lastDisconnect?.error
             const statusCode = err instanceof Boom ? err.output.statusCode : null
-            saveSession('whatsapp', { status: 'disconnected', statusCode, sessionDir: SESSION_DIR, disconnectedAt: Date.now() })
-
+            console.log(chalk.red(`[BOT] Disconnected — code: ${statusCode}`))
             if (statusCode === DisconnectReason.loggedOut) {
                 beraLog.err('Logged out — clearing session and restarting in 3s...')
-                if (clearAuthState) {
-                    try { await clearAuthState() } catch (e) { beraLog.err(`Could not clear PostgreSQL auth state: ${e.message}`) }
-                }
                 fs.rmSync(SESSION_DIR, { recursive: true, force: true })
                 fs.mkdirSync(SESSION_DIR, { recursive: true })
                 scheduleReconnect(3000)
                 return
             }
-
             if (statusCode === 515) {
                 beraLog.warn('WA requested restart — reconnecting in 8s...')
                 scheduleReconnect(8000)
                 return
             }
-
             if (statusCode === 408) {
                 pairingRequested = false
                 beraLog.warn(state.creds?.registered
@@ -700,66 +448,20 @@ const startBot = async () => {
                 scheduleReconnect(6000)
                 return
             }
-
-            if (statusCode === 440) {
-                // connectionReplaced: another process/session took over
-                // this linked device. Reconnecting every 5s just fights
-                // it (the repeated-pairing-code loop seen when two
-                // deployments ran the same number). Back off hard and
-                // say so; the DB session lease prevents this when both
-                // deployments share a session id and have it enabled.
-                _disconnectStreak += 1
-                const delayMs = Math.min(300000, 60000 * _disconnectStreak)
-                beraLog.err(`Session replaced by another instance (440) — backing off ${Math.round(delayMs / 1000)}s. Stop the other deployment on this number.`)
-                scheduleReconnect(delayMs)
-                return
-            }
-
-            _disconnectStreak += 1
-            const backoffMs = Math.min(60000, 5000 * 2 ** Math.min(_disconnectStreak - 1, 4))
-            beraLog.warn(`Disconnected (code: ${statusCode}) — reconnecting in ${Math.round(backoffMs / 1000)}s...`)
-            scheduleReconnect(backoffMs)
+            beraLog.warn('Reconnecting in 5s...')
+            scheduleReconnect(5000)
         }
 
         if (connection === 'open') {
-            _isOnline = true
-            _disconnectStreak = 0
             if (fs.existsSync(PHONE_FILE)) fs.unlinkSync(PHONE_FILE)
             if (!global.botReadyAt) global.botReadyAt = Math.floor(Date.now() / 1000)
             const botJid = jidNormalizedUser(conn.user?.id || '')
-            saveSession('whatsapp', { status: 'connected', jid: botJid, sessionDir: SESSION_DIR, connectedAt: Date.now() })
             beraLog.divider()
             beraLog.sys(`✅  Online as ${conn.user?.name || 'Bera AI'}  (${botJid})`)
             beraLog.sys(`🤖  ${config.botName} is armed and ready`)
             beraLog.divider()
             startReminderLoop(conn)
             startBioLoop(conn)
-            // ── Inbound self-heal ────────────────────────────────────────
-            // After re-pair/restarts WhatsApp sometimes stops fanning the
-            // owner's self-chat messages out to this linked device while
-            // outbound still works (2026-12-09). Announce presence, resync
-            // app state and assert our own PN+LID sessions so the phone
-            // and server refresh device/session state for this device.
-            ;(async () => {
-                // Registered but the app-state sync key never landed in
-                // the store: ask the phone to share it (recovery retries
-                // and resyncs on arrival) instead of parking forever.
-                try {
-                    const keyId = state.creds?.myAppStateKeyId
-                    if (state.creds?.registered && keyId) {
-                        const found = await state.keys.get('app-state-sync-key', [keyId])
-                        if (found?.[keyId] == null) _appStateKeyRecovery.noteMissing(keyId)
-                    }
-                } catch {}
-                try { await conn.sendPresenceUpdate('available') } catch {}
-                try {
-                    const own = [conn.user?.id, conn.user?.lid].filter(Boolean)
-                    if (own.length) await conn.assertSessions(own, false)
-                } catch (e) { console.log(chalk.yellow('[BOT] assertSessions skipped: ' + e.message)) }
-                try {
-                    await conn.resyncAppState(['critical_block', 'critical_unblock_low', 'regular_high', 'regular_low', 'regular'], false)
-                } catch (e) { console.log(chalk.yellow('[BOT] resyncAppState skipped: ' + e.message)) }
-            })()
             // ── Set global._conn so monitor alerts can reach WhatsApp ────────
             global._conn = conn
 
@@ -814,13 +516,6 @@ const startBot = async () => {
     })
 
     conn.ev.on('creds.update', saveCreds)
-    conn.ev.on('creds.update', update => {
-        // The phone shared the app-state sync key: Baileys stored it and
-        // set myAppStateKeyId. Resync the collections that parked on it.
-        if (update?.myAppStateKeyId) {
-            _appStateKeyRecovery.keyArrived(update.myAppStateKeyId).catch(() => {})
-        }
-    })
 
     // ── Patch sendMessage to log outgoing messages ────────────────────────
     const _origSend = conn.sendMessage.bind(conn)
@@ -852,7 +547,6 @@ const startBot = async () => {
         // watchdog's activity clock (it otherwise only ticks on
         // connection.update, which is what made a half-open socket
         // invisible to it) and clear any probe suspicion.
-        _lastConnActivityAt = Date.now()
         _probeFailures = 0
         // 'notify' batches are processed whole, exactly as before. The
         // owner's own phone messages (self-chat, incl. voice notes) arrive
@@ -875,28 +569,6 @@ const startBot = async () => {
             const _preview = msg.key?.fromMe
                 ? JSON.stringify(extractMessageText(msg.message).slice(0, 40))
                 : '""'
-            if (msg.key?.fromMe && !msg.message && _jidKind === 'lid') {
-                console.log(`[INBOUND] dropped type=${type} fromMe=true jid=lid mtype=${_mtype} age=${_ageS}s hasMsg=false text=""`)
-                const now = Date.now()
-                if (!global._ownSessionClearAt || now - global._ownSessionClearAt > 600000) {
-                    global._ownSessionClearAt = now
-                    ;(async () => {
-                        try {
-                            const ids = {}
-                            for (const j of [conn.user?.lid, conn.user?.id, msg.key.remoteJid].filter(Boolean)) {
-                                const user = String(j).split('@')[0].split(':')[0]
-                                ids[user] = null
-                                ids[`${user}.0`] = null
-                            }
-                            await state.keys.set({ session: ids })
-                            console.log('[SESSION] Cleared broken own LID/PN signal sessions; re-asserting')
-                            const own = [conn.user?.id, conn.user?.lid].filter(Boolean)
-                            if (own.length) await conn.assertSessions(own, true)
-                        } catch (e) { console.log('[SESSION] own-session clear failed: ' + e.message) }
-                    })()
-                }
-                continue
-            }
             if (!shouldProcessUpsertMessage(type, msg)) {
                 console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} mtype=${_mtype} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
                 continue
@@ -982,23 +654,8 @@ const startBot = async () => {
     return conn
 }
 
-const shutdown = async (code = 0) => {
-    if (_shutdownStarted) return
-    _shutdownStarted = true
-    if (_sessionLeaseTimer) clearInterval(_sessionLeaseTimer)
-    _sessionLeaseTimer = null
-    try {
-        if (_sessionLeaseHeld && _sessionLeaseId) await releaseSessionLease(_sessionLeaseId)
-    } catch (error) {
-        _origError(`[SESSION] Could not release lease: ${error.message}`)
-    } finally {
-        _sessionLeaseHeld = false
-        process.exit(code)
-    }
-}
-
-process.once('SIGINT', () => { shutdown(0).catch(() => process.exit(0)) })
-process.once('SIGTERM', () => { shutdown(0).catch(() => process.exit(0)) })
+process.once('SIGINT', () => process.exit(0))
+process.once('SIGTERM', () => process.exit(0))
 
 // Minimal HTTP server required by Replit Autoscale deployments
 const PORT = process.env.PORT || 3000
@@ -1009,4 +666,7 @@ http.createServer((req, res) => {
     console.log(chalk.gray(`[BOT] Health server listening on port ${PORT}`))
 })
 
-runStartBot()
+startBot().catch(e => {
+    console.error('[FATAL]', e.message)
+    setTimeout(startBot, 10000)
+})
