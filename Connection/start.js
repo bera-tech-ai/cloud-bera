@@ -33,6 +33,7 @@ const axios = require('axios')
 const { initDb } = require('../Database')
 const { handleMessage, handleGroupEvents, handleAntiDelete, handleAntiEdit } = require('../Handler')
 const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
+const { createAppStateKeyRecovery } = require('../Library/lib/app-state-key-recovery')
 const config = require('../Config')
 
 let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir || './session')
@@ -60,6 +61,28 @@ const PHONE_FILE = path.join(SESSION_DIR, '.phone')
 // ── Socket lifecycle tracking — prevents dual-socket crypto conflicts ──────
 let _activeConn    = null
 let _reconnecting  = false
+let _isOnline      = false
+let _lastConnActivityAt = Date.now()
+let _authKeys      = null
+
+// Restart-only command failure (2026-12-14, deployment 28): first pair
+// works, after restart the bot connects and sends the online card but
+// fresh commands never arrive — only old append replay, then silence.
+// PR #95's bera-ai parity removed the app-state sync-key recovery and
+// the event-buffer safety flush. On a restored session the sync key
+// can be missing (archive saved before the phone shared it), every
+// sync collection parks, Baileys keeps events buffered, and nothing
+// asks the phone for the key or flushes the buffer. Restore both
+// pieces only; the socket lifecycle stays bera-ai-simple.
+const _appStateKeyRecovery = createAppStateKeyRecovery({
+    getConn: () => _activeConn,
+    hasKey: async id => {
+        if (!_authKeys) return false
+        const found = await _authKeys.get('app-state-sync-key', [id])
+        return found?.[id] != null
+    },
+    log: msg => console.log(chalk.yellow(msg))
+})
 
 
 const closeActiveConn = async () => {
@@ -399,11 +422,36 @@ const startBot = async () => {
     // Track for proper teardown — MUST be set before any listeners are added
     _activeConn   = conn
     global.conn   = conn
+    _authKeys     = state.keys
+
+    if (!global._beraFlushTimer) {
+        let _hbTick = 0
+        global._beraFlushTimer = setInterval(() => {
+            try {
+                const c = _activeConn
+                if (!c) return
+                if (c.ev?.isBuffering?.()) {
+                    const flushed = c.ev.flush()
+                    console.log(`[BUFFER] safety flush released buffered events: ${flushed}`)
+                }
+                _hbTick += 1
+                if (_hbTick % 4 === 0) {
+                    const ageS = Math.round((Date.now() - _lastConnActivityAt) / 1000)
+                    console.log(`[HEARTBEAT] online=${_isOnline} lastActivityAge=${ageS}s buffering=${!!c.ev?.isBuffering?.()}`)
+                    if (_isOnline) c.sendPresenceUpdate?.('available').catch(() => {})
+                }
+            } catch {}
+        }, 15000)
+        global._beraFlushTimer.unref?.()
+    }
 
     let pairingRequested = false
 
     conn.ev.on('connection.update', async (update) => {
+        _lastConnActivityAt = Date.now()
         const { connection, lastDisconnect, qr } = update
+        if (connection === 'open') _isOnline = true
+        if (connection === 'close') _isOnline = false
 
         if (qr && phoneNumber && !pairingRequested) {
             pairingRequested = true
@@ -463,6 +511,19 @@ const startBot = async () => {
             beraLog.divider()
             startReminderLoop(conn)
             startBioLoop(conn)
+            ;(async () => {
+                try {
+                    const keyId = state.creds?.myAppStateKeyId
+                    if (state.creds?.registered && keyId) {
+                        const found = await state.keys.get('app-state-sync-key', [keyId])
+                        if (found?.[keyId] == null) _appStateKeyRecovery.noteMissing(keyId)
+                        else console.log('[SYNC-KEY] App-state sync key present in restored session')
+                    } else if (state.creds?.registered) {
+                        console.log('[SYNC-KEY] Registered session has no myAppStateKeyId yet')
+                    }
+                } catch {}
+                try { await conn.sendPresenceUpdate('available') } catch {}
+            })()
             // ── Set global._conn so monitor alerts can reach WhatsApp ────────
             global._conn = conn
 
@@ -517,6 +578,11 @@ const startBot = async () => {
     })
 
     conn.ev.on('creds.update', saveCreds)
+    conn.ev.on('creds.update', update => {
+        if (update?.myAppStateKeyId) {
+            _appStateKeyRecovery.keyArrived(update.myAppStateKeyId).catch(() => {})
+        }
+    })
 
     // ── Patch sendMessage to log outgoing messages ────────────────────────
     const _origSend = conn.sendMessage.bind(conn)
@@ -548,7 +614,7 @@ const startBot = async () => {
         // watchdog's activity clock (it otherwise only ticks on
         // connection.update, which is what made a half-open socket
         // invisible to it) and clear any probe suspicion.
-        _probeFailures = 0
+        _lastConnActivityAt = Date.now()
         // 'notify' batches are processed whole, exactly as before. The
         // owner's own phone messages (self-chat, incl. voice notes) arrive
         // as 'append' instead — process only the fresh fromMe ones and
