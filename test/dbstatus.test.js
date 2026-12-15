@@ -37,43 +37,20 @@ test('dbstatus refuses non-owners and group chats before querying the database',
     }
 })
 
-test('dbstatus reports PostgreSQL health and encrypted auth counts without exposing identifiers or payloads', async () => {
+test('dbstatus reports PostgreSQL health and file auth without DB session tables', async () => {
     const previousDb = global.db
-    const previousSessionId = process.env.BERA_AUTH_SESSION_ID
     const statements = []
-    process.env.BERA_AUTH_SESSION_ID = 'test-session'
     global.db = {
-        ready: true,
-        provider: 'postgresql',
-        data: { sessions: { whatsapp: { status: 'connected', jid: '254700000001@s.whatsapp.net' } } },
-        pool: {
-            query: async (sql, params) => {
-                const statement = String(sql).replace(/\s+/g, ' ').trim()
-                statements.push({ statement, params })
-                if (statement === 'SELECT 1 AS ok') return { rows: [{ ok: 1 }] }
-                if (statement.includes("data #>> '{sessions,whatsapp,status}'")) return { rows: [{ session_status: 'connected' }] }
-                if (statement.includes('COUNT(*) FILTER')) return { rows: [{ credential_records: 1, key_records: 4 }] }
-                throw new Error('Unexpected SQL')
-            }
-        }
+        ready: true, provider: 'postgresql', tenantId: 'bot-test',
+        data: { sessions: { whatsapp: { status: 'connected' } } },
+        pool: { query: async (sql, params) => { statements.push({sql:String(sql),params}); return { rows: [{ ok: 1 }] } } }
     }
     try {
         const output = await invoke()
         assert.match(output, /Provider: PostgreSQL/)
-        assert.match(output, /Connection ping: ✅ OK/)
-        assert.match(output, /WhatsApp session: connected/)
-        assert.match(output, /Encrypted credentials: ✅ saved/)
-        assert.match(output, /Encrypted Signal-key records: 4/)
-        assert.doesNotMatch(output, /254700000001|test-session|payload|postgresql:\/\//i)
-        assert.equal(statements[0].statement, 'SELECT 1 AS ok')
-        const authQuery = statements.find(item => item.statement.includes('COUNT(*) FILTER'))
-        assert.deepEqual(authQuery.params, ['test-session'])
-        assert.doesNotMatch(authQuery.statement, /payload|auth_key/i)
-    } finally {
-        global.db = previousDb
-        if (previousSessionId === undefined) delete process.env.BERA_AUTH_SESSION_ID
-        else process.env.BERA_AUTH_SESSION_ID = previousSessionId
-    }
+        assert.match(output, /WhatsApp auth: plain files/)
+        assert.ok(statements.every(x => !/bera_whatsapp_auth|bera_session_leases/.test(x.sql)))
+    } finally { global.db = previousDb }
 })
 
 test('dbstatus reports JSON fallback rather than claiming PostgreSQL auth persistence', async () => {

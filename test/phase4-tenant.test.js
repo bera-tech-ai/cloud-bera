@@ -47,15 +47,15 @@ test('storage paths are derived from the tenant ID, never hand-configured', () =
     assert.throws(() => storagePathsFor(''), /tenant ID/)
 })
 
-test('tenant resolution: explicit env wins, then auth session, then marker, then generate-once', () => {
+test('tenant resolution: explicit env wins, then owner number, then marker, then generate-once', () => {
     assert.deepEqual(
         resolveTenantId({ env: { BERA_TENANT_ID: 'bot-aaaaaaaaaaaaaaaa', BERA_AUTH_SESSION_ID: 'bot-bbbbbbbbbbbbbbbb' } }),
         { tenantId: 'bot-aaaaaaaaaaaaaaaa', source: 'env:BERA_TENANT_ID', generated: false }
     )
-    assert.deepEqual(
-        resolveTenantId({ env: { BERA_AUTH_SESSION_ID: 'wa-legacy-session' } }),
-        { tenantId: 'wa-legacy-session', source: 'env:BERA_AUTH_SESSION_ID', generated: false }
-    )
+    const byOwner = resolveTenantId({ env: { OWNER_NUMBER: '254700000001' }, readMarker: () => 'bot-cccccccccccccccc' })
+    assert.equal(byOwner.source, 'owner-number')
+    assert.ok(isValidTenantId(byOwner.tenantId))
+    assert.notEqual(byOwner.tenantId, resolveTenantId({ env: { OWNER_NUMBER: '254700000002' } }).tenantId)
     assert.deepEqual(
         resolveTenantId({ env: {}, readMarker: () => 'bot-cccccccccccccccc' }),
         { tenantId: 'bot-cccccccccccccccc', source: 'marker', generated: false }

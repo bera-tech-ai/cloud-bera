@@ -8,7 +8,7 @@
 // be generated automatically."
 //
 // Before this module the only tenant source was manual env vars
-// (BERA_TENANT_ID || BERA_AUTH_SESSION_ID || 'default'), so every extra
+// (BERA_TENANT_ID || legacy session env || 'default'), so every extra
 // customer needed a hand-made variable and a deployment without one silently
 // shared the literal tenant 'default'.
 //
@@ -17,8 +17,8 @@
 //     as the tenant IDs already in production (e.g. bot-841d09ae650aed44).
 //   * A generated ID is persisted once (marker file) and re-used on every
 //     later start, so a restart never orphans a tenant's state.
-//   * An explicit BERA_TENANT_ID still wins; BERA_AUTH_SESSION_ID is kept
-//     as a backwards-compatible fallback for existing deployments.
+//   * An explicit BERA_TENANT_ID wins; otherwise tenant derives from
+//     OWNER_NUMBER. WhatsApp auth is plain files, never DB/tenant.
 //   * Each WhatsApp number gets a deterministic session ID derived from the
 //     tenant ID + phone number, so sessions for different numbers are never
 //     shared and no manual session naming is needed.
@@ -68,19 +68,20 @@ const storagePathsFor = (tenantId, { baseDir = 'sessions', dbDir = 'Database', b
     }
 }
 
-// Resolve the tenant for this process. Precedence:
-//   1. BERA_TENANT_ID (explicit)
-//   2. BERA_AUTH_SESSION_ID (backwards-compatible fallback; existing
-//      deployments already use it as their tenant)
-//   3. marker file written by a previous auto-generation
-//   4. generate once and persist via writeMarker
-// readMarker/writeMarker are injectable so tests never touch the disk.
-// Returns { tenantId, source, generated }.
+// Resolve the bot-state tenant. WhatsApp auth is plain files and never
+// uses this. Precedence: explicit BERA_TENANT_ID, then OWNER_NUMBER
+// (deterministic per bot number — copied folders cannot collide), then
+// marker file, then generate once.
+const tenantIdForOwner = owner => {
+    const digits = digitsOf(owner)
+    if (digits.length < 7 || digits.length > 15) return ''
+    return `bot-${crypto.createHash('sha256').update(`owner:${digits}`).digest('hex').slice(0, 16)}`
+}
 const resolveTenantId = ({ env = process.env, readMarker = null, writeMarker = null } = {}) => {
     const fromEnv = String(env?.BERA_TENANT_ID || '').trim()
     if (fromEnv) return { tenantId: fromEnv, source: 'env:BERA_TENANT_ID', generated: false }
-    const fromSession = String(env?.BERA_AUTH_SESSION_ID || '').trim()
-    if (fromSession) return { tenantId: fromSession, source: 'env:BERA_AUTH_SESSION_ID', generated: false }
+    const fromOwner = tenantIdForOwner(env?.OWNER_NUMBER)
+    if (fromOwner) return { tenantId: fromOwner, source: 'owner-number', generated: false }
     let marked = ''
     try { marked = String(readMarker ? readMarker() : '').trim() } catch {}
     if (marked) return { tenantId: marked, source: 'marker', generated: false }
@@ -134,6 +135,7 @@ module.exports = {
     sessionIdForTenant,
     storagePathsFor,
     resolveTenantId,
+    tenantIdForOwner,
     provisionTenant,
     listTenants
 }
