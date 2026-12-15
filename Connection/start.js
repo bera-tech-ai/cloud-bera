@@ -110,6 +110,31 @@ const scheduleReconnect = (delayMs = 5000) => {
     }, delayMs)
 }
 
+// Heartbeat + buffer-flush timer — started BEFORE makeWASocket so a
+// restored-session socket freeze is visible: if [HEARTBEAT] lines keep
+// firing the process is alive and the handshake is stalled; if they stop,
+// the process itself froze (host). Deployment 30, 2026-12-15.
+const ensureHeartbeatTimer = () => {
+    if (global._beraFlushTimer) return
+    let _hbTick = 0
+    global._beraFlushTimer = setInterval(() => {
+        try {
+            const c = _activeConn
+            if (c?.ev?.isBuffering?.()) {
+                const flushed = c.ev.flush()
+                console.log(`[BUFFER] safety flush released buffered events: ${flushed}`)
+            }
+            _hbTick += 1
+            if (_hbTick % 4 === 0) {
+                const ageS = Math.round((Date.now() - _lastConnActivityAt) / 1000)
+                console.log(`[HEARTBEAT] online=${_isOnline} lastActivityAge=${ageS}s buffering=${!!c?.ev?.isBuffering?.()}`)
+                if (_isOnline && c) c.sendPresenceUpdate?.('available').catch(() => {})
+            }
+        } catch {}
+    }, 15000)
+    global._beraFlushTimer.unref?.()
+}
+
 // ── Suppress all internal crypto / pre-key / baileys noise ───────────────
 // Filters out Signal Protocol session dumps, pre-key uploads, key bundle
 // exchanges and any other internal chatter that isn't useful at runtime.
@@ -400,6 +425,8 @@ const startBot = async () => {
         }
     }
 
+    ensureHeartbeatTimer()
+    console.log(`[SOCKET] creating socket registered=${!!state.creds.registered}`)
     const conn = makeWASocket({
         version,
         logger,
@@ -423,33 +450,23 @@ const startBot = async () => {
     _activeConn   = conn
     global.conn   = conn
     _authKeys     = state.keys
+    console.log('[SOCKET] socket created, waiting for connection.update')
+    // Watchdog: restored session that never reaches open/close in 75s is a
+    // stalled handshake — terminate and reconnect instead of sitting dead.
+    setTimeout(() => {
+        if (_activeConn === conn && !_isOnline) {
+            console.log('[SOCKET] watchdog: no open in 75s, terminating and reconnecting')
+            scheduleReconnect(3000)
+        }
+    }, 75000).unref?.()
 
-    if (!global._beraFlushTimer) {
-        let _hbTick = 0
-        global._beraFlushTimer = setInterval(() => {
-            try {
-                const c = _activeConn
-                if (!c) return
-                if (c.ev?.isBuffering?.()) {
-                    const flushed = c.ev.flush()
-                    console.log(`[BUFFER] safety flush released buffered events: ${flushed}`)
-                }
-                _hbTick += 1
-                if (_hbTick % 4 === 0) {
-                    const ageS = Math.round((Date.now() - _lastConnActivityAt) / 1000)
-                    console.log(`[HEARTBEAT] online=${_isOnline} lastActivityAge=${ageS}s buffering=${!!c.ev?.isBuffering?.()}`)
-                    if (_isOnline) c.sendPresenceUpdate?.('available').catch(() => {})
-                }
-            } catch {}
-        }, 15000)
-        global._beraFlushTimer.unref?.()
-    }
 
     let pairingRequested = false
 
     conn.ev.on('connection.update', async (update) => {
         _lastConnActivityAt = Date.now()
         const { connection, lastDisconnect, qr } = update
+        if (connection) console.log(`[SOCKET] connection.update: ${connection}`)
         if (connection === 'open') _isOnline = true
         if (connection === 'close') _isOnline = false
 
