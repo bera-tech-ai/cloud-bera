@@ -28,37 +28,19 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         try {
             await db.pool.query('SELECT 1 AS ok')
             const stateResult = await db.pool.query(
-                "SELECT data #>> '{sessions,whatsapp,status}' AS session_status FROM bera_state WHERE id = 1"
-            )
-            const sessionRow = stateResult.rows?.[0] || null
-            const storedSessionStatus = sessionRow?.session_status || db.data?.sessions?.whatsapp?.status || 'unknown'
-
-            let authCounts = null
-            try {
-                const authResult = await db.pool.query(
-                    `SELECT
-                         COUNT(*) FILTER (WHERE auth_type = 'creds')::int AS credential_records,
-                         COUNT(*) FILTER (WHERE auth_type <> 'creds')::int AS key_records
-                     FROM bera_whatsapp_auth
-                     WHERE session_id = $1`,
-                    [process.env.BERA_AUTH_SESSION_ID || 'whatsapp']
-                )
-                authCounts = authResult.rows?.[0] || { credential_records: 0, key_records: 0 }
-            } catch {
-                authCounts = null
-            }
-
-            const credsSaved = Number(authCounts?.credential_records || 0) > 0
-            const keyCount = Number(authCounts?.key_records || 0)
+                'SELECT 1 FROM berahost.bera_state WHERE tenant_id = $1', [db.tenantId]
+            ).catch(() => null)
+            const sessionRow = stateResult?.rows?.[0] || null
+            const credsFile = path.resolve(process.env.BERA_SESSION_DIR || './session', 'creds.json')
+            const credsSaved = fs.existsSync(credsFile)
 
             return reply([
                 '🗄 *DATABASE STATUS*',
                 'Provider: PostgreSQL',
                 'Connection ping: ✅ OK',
                 `Bera state row: ${sessionRow ? '✅ present' : '⚠️ missing'}`,
-                `WhatsApp session: ${storedSessionStatus}`,
-                `Encrypted credentials: ${credsSaved ? '✅ saved' : authCounts === null ? '⚠️ auth table unavailable' : '⚠️ no credentials row'}`,
-                `Encrypted Signal-key records: ${keyCount}`
+                `WhatsApp session: ${sessionStatus}`,
+                `WhatsApp auth: plain files (${credsSaved ? 'creds.json present' : 'not paired yet'}), never in database`
             ].join('\n'))
         } catch {
             return reply([

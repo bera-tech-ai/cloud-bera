@@ -22,13 +22,10 @@ if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true })
 const dbSchema = resolveDbSchema()
 const q = table => qualified(dbSchema, table)
 const beraStateTable = q('bera_state')
-const sessionLeasesTable = q('bera_session_leases')
 
-// Phase 4 — tenant allocation (spec §20). No manual env var per customer:
-// an explicit BERA_TENANT_ID still wins, BERA_AUTH_SESSION_ID is the
-// backwards-compatible fallback, otherwise the ID from a previous
-// auto-generation is re-used from the marker file, and only a fresh install
-// generates one (persisted once, so restarts never orphan state).
+// Bot-state tenant only — WhatsApp session/auth never touches the DB.
+// Derived from OWNER_NUMBER so copied folders for different numbers can
+// never share state; explicit BERA_TENANT_ID still wins.
 const tenantMarkerPath = path.join(dbDir, '.tenant-id')
 const tenantResolution = resolveTenantId({
     readMarker: () => fs.existsSync(tenantMarkerPath) ? fs.readFileSync(tenantMarkerPath, 'utf8') : '',
@@ -88,19 +85,6 @@ let _db
 let _pool = null
 let _provider = 'json'
 let _persistQueue = Promise.resolve()
-const leaseOwnerId = String(process.env.BERA_INSTANCE_ID || `${process.pid}-${crypto.randomUUID()}`)
-const leaseTtlSeconds = Math.max(30, Number(process.env.BERA_SESSION_LEASE_TTL || 90))
-// Generation fencing: the platform injects a fresh, increasing
-// BERA_LEASE_GENERATION on every deployment start. A start with a higher
-// generation takes the lease over immediately, even if the previous
-// instance is still heartbeating — that instance may be a zombie on a
-// different host instance that no local process kill can reach
-// (deployment 7, 2026-12-13: heartbeat 10-15 s old through attempts
-// 3-5/20 after republish). The zombie's next heartbeat then matches no
-// owner row, its reacquire fails against the fresh heartbeat, and it
-// exits itself. No generation (local runs) = 0 = old behaviour.
-const leaseGeneration = Math.max(0, Math.floor(Number(process.env.BERA_LEASE_GENERATION || 0)) || 0)
-
 const mergeDefaults = (base, value) => {
     if (Array.isArray(base)) return Array.isArray(value) ? value : base
     if (base && typeof base === 'object') {
@@ -109,119 +93,6 @@ const mergeDefaults = (base, value) => {
         return result
     }
     return value === undefined ? base : value
-}
-
-const ensureSessionLeaseTable = async () => {
-    if (!_pool) return false
-    await _pool.query(`
-        CREATE TABLE IF NOT EXISTS ${sessionLeasesTable} (
-            session_id TEXT PRIMARY KEY,
-            owner_id TEXT NOT NULL,
-            acquired_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            generation BIGINT NOT NULL DEFAULT 0
-        )
-    `)
-    await _pool.query(
-        `ALTER TABLE ${sessionLeasesTable} ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0`
-    )
-    return true
-}
-
-const acquireSessionLease = async (sessionId) => {
-    if (!_pool) return { acquired: true, ownerId: leaseOwnerId, provider: 'local' }
-    const sid = String(sessionId || tenantId).trim() || tenantId
-    await ensureSessionLeaseTable()
-    const result = await _pool.query(
-        `INSERT INTO ${sessionLeasesTable} (session_id, owner_id, acquired_at, heartbeat_at, generation)
-         VALUES ($1, $2, NOW(), NOW(), $4)
-         ON CONFLICT (session_id) DO UPDATE
-         SET owner_id = EXCLUDED.owner_id,
-             generation = GREATEST(${sessionLeasesTable}.generation, EXCLUDED.generation),
-             acquired_at = CASE
-                 WHEN ${sessionLeasesTable}.owner_id = EXCLUDED.owner_id
-                   OR ${sessionLeasesTable}.heartbeat_at < NOW() - ($3 * INTERVAL '1 second')
-                   OR EXCLUDED.generation > ${sessionLeasesTable}.generation
-                 THEN NOW() ELSE ${sessionLeasesTable}.acquired_at END,
-             heartbeat_at = CASE
-                 WHEN ${sessionLeasesTable}.owner_id = EXCLUDED.owner_id
-                   OR ${sessionLeasesTable}.heartbeat_at < NOW() - ($3 * INTERVAL '1 second')
-                   OR EXCLUDED.generation > ${sessionLeasesTable}.generation
-                 THEN NOW() ELSE ${sessionLeasesTable}.heartbeat_at END
-         WHERE ${sessionLeasesTable}.owner_id = EXCLUDED.owner_id
-            OR ${sessionLeasesTable}.heartbeat_at < NOW() - ($3 * INTERVAL '1 second')
-            OR EXCLUDED.generation > ${sessionLeasesTable}.generation
-         RETURNING owner_id, heartbeat_at`,
-        [sid, leaseOwnerId, leaseTtlSeconds, leaseGeneration]
-    )
-    const row = result.rows[0]
-    if (row && row.owner_id === leaseOwnerId) {
-        return {
-            acquired: true,
-            ownerId: row.owner_id,
-            sessionId: sid,
-            ttlSeconds: leaseTtlSeconds,
-            provider: 'postgresql'
-        }
-    }
-    // Blocked: report how fresh the holder's heartbeat is. A heartbeat only
-    // seconds old means a live (possibly zombie) process is still holding
-    // the lease and it will NOT expire on its own; an old one would have
-    // been taken over above. Without this the log cannot distinguish them.
-    let heartbeatAgeSeconds = null
-    try {
-        const existing = await _pool.query(
-            `SELECT owner_id, EXTRACT(EPOCH FROM (NOW() - heartbeat_at)) AS age_seconds
-             FROM ${sessionLeasesTable} WHERE session_id = $1`,
-            [sid]
-        )
-        const held = existing.rows[0]
-        if (held) heartbeatAgeSeconds = Math.max(0, Math.round(Number(held.age_seconds)))
-        return {
-            acquired: false,
-            ownerId: held?.owner_id || null,
-            heartbeatAgeSeconds,
-            sessionId: sid,
-            ttlSeconds: leaseTtlSeconds,
-            provider: 'postgresql'
-        }
-    } catch {
-        return {
-            acquired: false,
-            ownerId: row?.owner_id || null,
-            heartbeatAgeSeconds,
-            sessionId: sid,
-            ttlSeconds: leaseTtlSeconds,
-            provider: 'postgresql'
-        }
-    }
-}
-
-const heartbeatSessionLease = async (sessionId) => {
-    if (!_pool) return true
-    const sid = String(sessionId || tenantId).trim() || tenantId
-    await ensureSessionLeaseTable()
-    const result = await _pool.query(
-        `UPDATE ${sessionLeasesTable} SET heartbeat_at = NOW()
-         WHERE session_id = $1 AND owner_id = $2 RETURNING session_id`,
-        [sid, leaseOwnerId]
-    )
-    if (result.rowCount === 1) return true
-
-    // The table may have been recreated or the lease may have been cleared by
-    // an administrator. Reacquire this process's lease rather than killing a
-    // healthy bot and making it appear offline.
-    const reacquired = await acquireSessionLease(sid)
-    return reacquired.acquired
-}
-
-const releaseSessionLease = async (sessionId) => {
-    if (!_pool) return
-    const sid = String(sessionId || tenantId).trim() || tenantId
-    await _pool.query(
-        `DELETE FROM ${sessionLeasesTable} WHERE session_id = $1 AND owner_id = $2`,
-        [sid, leaseOwnerId]
-    )
 }
 
 // PostgreSQL jsonb rejects two things JSON.stringify happily emits:
@@ -490,9 +361,6 @@ module.exports = {
     sanitizeSnapshotJson,
     initDb,
     closeDb,
-    acquireSessionLease,
-    heartbeatSessionLease,
-    releaseSessionLease,
     getUser,
     getGroup,
     saveProject,

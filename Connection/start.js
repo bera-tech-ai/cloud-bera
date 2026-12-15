@@ -37,6 +37,19 @@ const { createAppStateKeyRecovery } = require('../Library/lib/app-state-key-reco
 const config = require('../Config')
 
 let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir || './session')
+// One-time migration: older builds stored auth in ./sessions/<bot-id>/.
+// If ./session has no creds yet but a legacy dir does, adopt it so the
+// bot does not need re-pairing after this change.
+try {
+    if (!fs.existsSync(path.join(SESSION_DIR, 'creds.json'))) {
+        const legacyBase = path.resolve('./sessions')
+        const legacy = fs.existsSync(legacyBase)
+            ? fs.readdirSync(legacyBase).map(d => path.join(legacyBase, d))
+                .find(d => fs.existsSync(path.join(d, 'creds.json')))
+            : null
+        if (legacy) { console.log(`[SESSION] Adopting legacy auth dir ${legacy}`); SESSION_DIR = legacy }
+    }
+} catch {}
 // Baileys logger: 'silent' hid decrypt failures (Bad MAC / no session),
 // making "online but receiving nothing" undiagnosable (2026-12-09).
 // Default warn so crypto/delivery failures surface; BERA_WA_LOG_LEVEL
