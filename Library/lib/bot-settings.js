@@ -62,7 +62,9 @@ const TOGGLES = [
     { key: 'autobio', env: 'AUTO_BIO', label: 'Auto bio rotation', desc: 'Rotate the profile bio every hour from the saved list', default: false, command: '.autobio', scope: 'global' },
     { key: 'autoread', env: 'AUTO_READ', label: 'Auto read', desc: 'Mark incoming messages as read', default: false, command: '.settings autoread on/off', scope: 'global' },
     { key: 'antiCall', env: 'ANTI_CALL', label: 'Anti-call', desc: 'Automatically reject incoming voice/video calls', default: false, command: '.anticall', scope: 'global' },
-    { key: 'chatbera', env: 'CHATBERA', label: 'ChatBera AI replies', desc: 'Reply as Bera in DMs (db.data.chatbera.globalEnabled)', default: true, command: '.chatbera on/off', scope: 'global' },
+    // ChatBera is OFF by default on a fresh deployment — the owner turns
+    // it on manually with `.chatbera on` (or CHATBERA=on at deploy time).
+    { key: 'chatbera', env: 'CHATBERA', label: 'ChatBera AI replies', desc: 'Reply as Bera in DMs — off by default, owner enables with .chatbera on (db.data.chatbera.globalEnabled)', default: false, command: '.chatbera on/off', scope: 'global' },
     { key: 'noPrefix', env: 'NO_PREFIX', label: 'No-prefix mode', desc: 'Commands work without the prefix', default: false, command: '.noprefix', scope: 'global' },
     { key: 'publicMode', env: 'PUBLIC_MODE', label: 'Public mode', desc: 'Anyone can use the bot (off = private, owner only)', default: false, command: '.mode public/private', scope: 'global' },
     { key: 'allowViewOnceRecovery', env: 'VIEWONCE_RECOVERY', label: 'View-once recovery', desc: 'Allow .vv / auto view-once recovery (spec §25 opt-in)', default: false, command: '.settings viewonce on/off', scope: 'global' },

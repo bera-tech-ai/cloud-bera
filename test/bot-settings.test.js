@@ -47,7 +47,7 @@ test('toggle list is exactly the 10 approved deploy-form toggles', () => {
             ['autobio', 'AUTO_BIO', false],
             ['autoread', 'AUTO_READ', false],
             ['antiCall', 'ANTI_CALL', false],
-            ['chatbera', 'CHATBERA', true],
+            ['chatbera', 'CHATBERA', false],
             ['noPrefix', 'NO_PREFIX', false],
             ['publicMode', 'PUBLIC_MODE', false],
             ['allowViewOnceRecovery', 'VIEWONCE_RECOVERY', false],
@@ -74,7 +74,7 @@ test('every toggle has a default; getToggle returns it when unset', () => {
         assert.equal(getToggle(data, t.key), t.default, `${t.key} default`)
         assert.equal(isToggleSet(data, t.key), false, `${t.key} unset`)
     }
-    assert.equal(getToggle(data, 'chatbera'), true, 'CHATBERA defaults true')
+    assert.equal(getToggle(data, 'chatbera'), false, 'CHATBERA defaults false — off on fresh deployment, owner enables manually')
     assert.equal(getToggle(data, 'autoStatusView'), true)
     assert.equal(getToggle(data, 'autoTyping'), true)
     assert.equal(getToggle(data, 'publicMode'), false)
@@ -345,7 +345,7 @@ test('.settings lists every toggle with state and command, plus identity and key
     for (const f of IDENTITY_FIELDS) assert.ok(out.includes(f.label), `lists ${f.label}`)
     for (const f of SECRET_FIELDS) assert.ok(out.includes(f.env), `lists key status for ${f.env}`)
     assert.match(out, /Auto status view:.*OFF/)
-    assert.match(out, /ChatBera AI replies:.*ON/, 'chatbera default true shows ON when unset')
+    assert.match(out, /ChatBera AI replies:.*OFF/, 'chatbera default false shows OFF when unset — fresh deployment')
     assert.match(out, /Owner number:.*254700000000/)
     assert.ok(!out.includes('gsk_'), 'no secret value is ever rendered')
 })
@@ -400,13 +400,13 @@ test('.settings rejects unknown names and bad on/off values', async () => {
 })
 
 test('.settings reset restores toggle defaults and persists', async () => {
-    global.db = stubDb({ settings: { autoStatusView: false, autobio: true, mode: 'public', prefix: '#' }, chatbera: { globalEnabled: false }, groups: {} })
+    global.db = stubDb({ settings: { autoStatusView: false, autobio: true, mode: 'public', prefix: '#' }, chatbera: { globalEnabled: true }, groups: {} })
     const out = await runSettings(['reset'])
     assert.match(out, /defaults restored/)
     assert.equal(global.db.data.settings.autoStatusView, true)
     assert.equal(global.db.data.settings.autobio, false)
     assert.equal(global.db.data.settings.mode, 'private')
-    assert.equal(global.db.data.chatbera.globalEnabled, true)
+    assert.equal(global.db.data.chatbera.globalEnabled, false, 'reset returns ChatBera to off-by-default')
     assert.equal(global.db.data.settings.prefix, '#', 'reset leaves identity untouched')
     assert.ok(global.db.writes >= 1)
 })
