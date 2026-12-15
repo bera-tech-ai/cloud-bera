@@ -66,6 +66,12 @@ const defaultData = {
     },
     stats: { totalCommands: 0, startedAt: Date.now() },
     reminders: [],
+    // Scheduled group promos (Library/actions/scheduled-promo.js): poster
+    // image stored base64 (size-guarded, cleared on completion) plus
+    // per-group sent/failed progress, so a restart resumes mid-blast
+    // without re-sending. Persisted via the same lowdb JSON + Postgres
+    // bera_state snapshot as reminders.
+    scheduledPromos: [],
     cronJobs: [],
     // Pending WhatsApp confirmation tokens (Library/lib/wa-actions.js):
     // { token, owner, action, createdAt, expiresAt }. Written on every
