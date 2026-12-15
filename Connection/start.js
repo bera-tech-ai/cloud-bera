@@ -527,6 +527,12 @@ const startBot = async () => {
             beraLog.sys(`🤖  ${config.botName} is armed and ready`)
             beraLog.divider()
             startReminderLoop(conn)
+            // Scheduled group promos: re-arm on every (re)connect so the
+            // loop holds the live socket; overdue promos fire immediately.
+            try {
+                const { startScheduledPromoLoop } = require('../Library/actions/scheduled-promo')
+                startScheduledPromoLoop(conn)
+            } catch (e) { console.error('[PROMO] Promo loop failed to start:', e.message) }
             startBioLoop(conn)
             ;(async () => {
                 try {

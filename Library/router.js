@@ -248,6 +248,18 @@ const detectIntent = (text) => {
 
     if (/\bremember\s+[a-z][a-z' -]{1,30}\s+(is|=|as)\s+\+?\d{7,15}\b/i.test(t)) return 'remember_name'
 
+    // ── Scheduled group promo ("send this promo to all my groups
+    // tomorrow 8am") — MUST precede send_pm, whose "send ... to <name>"
+    // pattern would otherwise read "to all" as a recipient. Owner-only
+    // and confirmation-gated in agent-dispatch; immediate broadcasts
+    // (no time given) still fall through to broadcast_groups below.
+    try {
+        const promo = require('./actions/scheduled-promo')
+        const manage = promo.parsePromoManage(t)
+        if (manage) return manage.action === 'list' ? 'promo_list' : 'promo_cancel'
+        if (promo.parsePromoInstruction(t)) return 'scheduled_promo'
+    } catch {}
+
     // ── Send to a named person ("send hello to babe") ───────────────────────
     // Names carry no digits, so the number patterns above never match them.
     // Guard: "remind me to send ..." is a reminder, not a send; and any

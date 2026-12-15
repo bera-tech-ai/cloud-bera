@@ -20,6 +20,7 @@ const HANDLED_INTENTS = new Set([
     'react_msg', 'remove_reaction', 'pin_msg', 'unpin_msg', 'edit_msg',
     'delete_msg', 'delete_this', 'poll_create', 'group_poll',
     'forward_msg', 'send_pm', 'remember_name', 'bot_update', 'bot_restart',
+    'scheduled_promo', 'promo_list', 'promo_cancel',
 ])
 
 const CLOSE_FRIENDS_RE = /\b(close[- ]?friends?|close friends|restricted (audience|status)|only (my )?close friends)\b/i
@@ -269,6 +270,105 @@ const dispatch = async (ctx) => {
                 await react('❌')
                 await reply(`❌ Failed to send: ${error.message}`)
             }
+            return true
+        }
+
+        // ── Scheduled group promo (owner only, confirmation-gated) ───────
+        // "Agent send this promo to all my groups tomorrow 8am slowly"
+        // with a poster attached/quoted or text-only. Preview + single-use
+        // token first; confirming (".wact confirm <token>") persists the
+        // promo in db.scheduledPromos and the promo loop sends it paced,
+        // once per group, surviving restarts. See
+        // Library/actions/scheduled-promo.js.
+        if (intent === 'scheduled_promo' || intent === 'promo_list' || intent === 'promo_cancel') {
+            if (!isOwner) { await reply('⛔ Scheduled group promos are owner-only.'); return true }
+            const promoLib = require('../actions/scheduled-promo')
+            const { formatNairobi } = require('../actions/reminders')
+            if (intent === 'promo_list') {
+                const promos = promoLib.listScheduledPromos(sender)
+                await reply(promos.length
+                    ? `📣 *Scheduled promos (${promos.length})*\n\n${promos.map(promoLib.formatPromoLine).join('\n')}\n\nCancel one: *agent cancel scheduled promo <id>*`
+                    : 'ℹ️ No scheduled promos. Try: *agent send this promo to all my groups tomorrow 8am* (attach the poster, deal text after the instruction).')
+                return true
+            }
+            if (intent === 'promo_cancel') {
+                const manage = promoLib.parsePromoManage(text)
+                if (!manage?.id) {
+                    const promos = promoLib.listScheduledPromos(sender)
+                    await reply(promos.length
+                        ? `❓ Which promo? Say *agent cancel scheduled promo <id>*:\n\n${promos.map(promoLib.formatPromoLine).join('\n')}`
+                        : 'ℹ️ No scheduled promos to cancel.')
+                    return true
+                }
+                const result = promoLib.cancelScheduledPromo(manage.id, sender)
+                await reply(result.success
+                    ? (result.stopping
+                        ? `🛑 Promo [#${result.promo.id}] is sending now — it will stop before the next group. Groups already sent cannot be recalled; the final report will show sent/failed/skipped.`
+                        : `✅ Scheduled promo [#${result.promo.id}] cancelled. It will not be sent.`)
+                    : `❌ ${result.error}`)
+                return true
+            }
+            const parsed = promoLib.parsePromoInstruction(text)
+            if (!parsed) { await reply('❓ Try: *agent send this promo to all my groups tomorrow 8am* — attach the poster image with the deal text after the instruction, or reply to a poster.'); return true }
+            if (parsed.error) { await reply(`❌ ${parsed.error}`); return true }
+            // Poster: attached to this message, or the quoted message.
+            const isImageMsg = (x) => Boolean(x) && (x.mtype === 'imageMessage' || x.type === 'imageMessage' || String(x.mimetype || '').startsWith('image/'))
+            const imageSource = isImageMsg(m) ? m : (isImageMsg(m?.quoted) ? m.quoted : null)
+            let imageBase64 = null
+            let imageMimetype = null
+            if (imageSource) {
+                try {
+                    let buffer
+                    if (typeof imageSource.download === 'function') {
+                        buffer = await imageSource.download()
+                    } else {
+                        const { downloadRawMedia, findMedia } = require('./baileys-media')
+                        const rawMessage = imageSource.message || m.message
+                        buffer = await downloadRawMedia(
+                            { key: imageSource.key || m.key, message: rawMessage },
+                            findMedia(rawMessage),
+                            conn,
+                        )
+                    }
+                    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('the poster image downloaded empty')
+                    if (buffer.length > promoLib.MAX_SCHEDULED_IMAGE_BYTES) {
+                        await reply(`❌ Poster image is too large to schedule (${(buffer.length / 1048576).toFixed(1)} MB, limit ${promoLib.MAX_SCHEDULED_IMAGE_BYTES / 1048576} MB). Send a smaller poster, or use .bossblast to send it now.`)
+                        return true
+                    }
+                    imageBase64 = buffer.toString('base64')
+                    imageMimetype = imageSource.mimetype || 'image/jpeg'
+                } catch (e) {
+                    await reply(`❌ Could not download the poster image: ${String(e?.message || e).slice(0, 120)}`)
+                    return true
+                }
+            }
+            // Caption: deal text after the instruction; when replying to a
+            // poster, its own caption is the deal text.
+            let caption = parsed.caption
+            if (!caption && m?.quoted?.text) caption = String(m.quoted.text)
+            if (!caption && !imageBase64) {
+                await reply('❓ What should the promo say? Put the deal text after the instruction, e.g.:\n*agent send this promo to all my groups tomorrow 8am*\n🚨 HOT DEAL …')
+                return true
+            }
+            const { listGroups } = require('../xadon-pack/src/lib/broadcast')
+            const groups = await listGroups(conn)
+            if (!groups.length) { await reply('❌ The bot is not in any group yet, so there is nowhere to schedule this promo to.'); return true }
+            const token = waActions.stage(sender, {
+                type: 'scheduledPromo',
+                draft: { owner: sender, chat, fireAt: parsed.fireAt, caption, imageBase64, imageMimetype, paceMs: parsed.paceMs },
+            })
+            await reply([
+                '⏳ *Scheduled promo preview — nothing scheduled yet*',
+                '',
+                `To: all ${groups.length} group(s), one message each, every ${Math.round(parsed.paceMs / 100) / 10}s`,
+                `When: ${formatNairobi(parsed.fireAt)} (Africa/Nairobi)`,
+                `Content: ${imageBase64 ? 'poster image + caption below' : 'text below'} (exactly as typed, no card/header)`,
+                '',
+                caption || '(poster only, no caption)',
+                '',
+                `Confirm within 2 minutes: *.wact confirm ${token}*`,
+                `Cancel: *.wact cancel ${token}*`,
+            ].join('\n'))
             return true
         }
 

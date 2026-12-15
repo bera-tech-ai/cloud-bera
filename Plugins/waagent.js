@@ -4,6 +4,7 @@ const {
     checkNumber,
     resolveTarget,
     stage,
+    consume,
     cancel,
     execute,
     getPending,
@@ -200,6 +201,21 @@ const handle = async (m, { conn, args = [], text = '', command = 'wact', reply, 
         // only then sends — an invalid, expired, cancelled, or wrong-owner
         // token never reaches Baileys.
         const staged = getPending(args[1])
+        // Scheduled group promo: confirming persists it (single-use token,
+        // owner-bound) — the promo loop sends it at the scheduled time.
+        if (staged?.action?.type === 'scheduledPromo') {
+            if (staged.owner !== String(sender || '')) return reply('❌ That token belongs to another owner session.')
+            const action = consume(sender, args[1])
+            if (!action) return reply('❌ Token is invalid, expired, cancelled, or belongs to another owner session.')
+            try {
+                const promoLib = require('../Library/actions/scheduled-promo')
+                const { formatNairobi } = require('../Library/actions/reminders')
+                const promo = await promoLib.createScheduledPromo(action.draft)
+                return reply(`✅ *Promo scheduled* [#${promo.id}]\nWhen: ${formatNairobi(promo.fireAt)} (Africa/Nairobi)\nTo: all groups, one message each, every ${Math.round(promo.paceMs / 100) / 10}s\n\nIt survives restarts. List: *agent list scheduled promos* · Cancel: *agent cancel scheduled promo ${promo.id}*`)
+            } catch (e) {
+                return reply(`❌ Could not schedule that promo: ${e.message}`)
+            }
+        }
         const result = await executeConfirmed(conn, sender, args[1])
         if (!result.ok) return reply(`❌ ${result.error}`)
         // execute() only confirms Baileys acceptance, never device-side
