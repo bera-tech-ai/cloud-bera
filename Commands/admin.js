@@ -318,13 +318,22 @@ const handle = async (m, { conn, text, reply, react, prefix, command, sender, ch
         return reply(`✅ *No-prefix mode OFF*\nPrefix *${prefix}* is required again.`)
     }
 
-    if (command === 'autostatusview' || command === 'statusview') {
+    if (command === 'autostatusview' || command === 'statusview' || command === 'autoreadstatus') {
         if (!isOwner) return reply(`⛔ Owner only.`)
         const toggle = args[0]?.toLowerCase()
         if (!toggle || !['on', 'off'].includes(toggle)) return reply(`❌ Usage: ${prefix}autostatusview on/off`)
         setToggle(global.db.data, 'autoStatusView', toggle === 'on')
         await global.db.write()
-        return reply(`👁️ Auto status view *${toggle.toUpperCase()}*.\nNick will ${toggle === 'on' ? 'automatically view' : 'no longer view'} all WhatsApp statuses.`)
+        return reply(`👁️ Auto status view *${toggle.toUpperCase()}*.\nBera AI will ${toggle === 'on' ? 'automatically view' : 'no longer view'} all WhatsApp statuses.`)
+    }
+
+    if (command === 'autostatuslike' || command === 'statuslike' || command === 'autolikestatus') {
+        if (!isOwner) return reply(`⛔ Owner only.`)
+        const toggle = args[0]?.toLowerCase()
+        if (!toggle || !['on', 'off'].includes(toggle)) return reply(`❌ Usage: ${prefix}autostatuslike on/off`)
+        setToggle(global.db.data, 'autoStatusLike', toggle === 'on')
+        await global.db.write()
+        return reply(`❤️ Auto status like *${toggle.toUpperCase()}*.\nBera AI will ${toggle === 'on' ? 'automatically react to' : 'no longer react to'} all WhatsApp statuses.`)
     }
 
     if (command === 'autotyping') {
@@ -1149,7 +1158,7 @@ Generate at: https://github.com/settings/tokens`)
 handle.command = ['dbstatus', 'update','reload','hotreload','selfupdate','up','broadcast', 'backup', 'stats', 'ban', 'unban', 'premium', 'depremium',
     'autoreply', 'schedule', 'listusers', 'resetlimit', 'cleandb', 'mode',
     'setprefix', 'setsetting', 'getsetting', 'resetsetting',
-    'autostatusview', 'statusview', 'autotyping', 'autobio',
+    'autostatusview', 'statusview', 'autoreadstatus', 'autostatuslike', 'statuslike', 'autolikestatus', 'autotyping', 'autobio',
     'addbio', 'setbio', 'listbios', 'clearbio', 'noprefix',
     'setgitusername', 'setgittoken', 'setbhkey', 'psetbhkey', 'myconfig', 'mykeys', 'configs',
     'deploy', 'skydeploy', 'skyhost', 'skylaunch', 'host',

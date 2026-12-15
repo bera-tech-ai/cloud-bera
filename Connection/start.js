@@ -645,6 +645,17 @@ const startBot = async () => {
         // messages. See Library/lib/upsert-filter.js for the full why.
         if (type !== 'notify' && type !== 'append') return
         for (const msg of messages) {
+            // Auto status view/like FIRST: statuses often arrive in
+            // 'append' batches, which the upsert filter below drops for
+            // non-fromMe messages — that silently ate most statuses.
+            // Default ON (Library/lib/bot-settings.js), .autostatusview
+            // on/off controls it. See Library/lib/status-view.js.
+            if (msg.key?.remoteJid === 'status@broadcast') {
+                const { handleStatusMessage } = require('../Library/lib/status-view')
+                await handleStatusMessage(conn, msg, global.db?.data || {}).catch(e =>
+                    console.log('[STATUS] handler error:', e?.message || e))
+                continue
+            }
             // Diagnostic: every inbound upsert is logged with its fate, so
             // "online but silent" is distinguishable from "nothing arrived"
             // (self-chat fromMe messages were previously invisible here).
@@ -668,14 +679,6 @@ const startBot = async () => {
             // revoke/edit notices) carry no user text; they only produced
             // empty-text fromMe-guard noise in the handler.
             if (_mtype === 'protocolMessage' || _mtype === 'senderKeyDistributionMessage') continue
-            // Auto status view (default ON — see Library/lib/bot-settings.js)
-            if (msg.key?.remoteJid === 'status@broadcast') {
-                const { getToggle } = require('../Library/lib/bot-settings')
-                if (getToggle(global.db?.data || {}, 'autoStatusView')) {
-                    conn.readMessages([msg.key]).catch(() => {})
-                }
-                continue
-            }
             // ── Log incoming messages ─────────────────────────────────────
             try {
                 if (!msg.key?.fromMe) {
