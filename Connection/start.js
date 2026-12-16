@@ -5,6 +5,10 @@
 // no DB auth snapshot/lease, no watchdog, no event-buffer flushing, no
 // assertSessions/resyncAppState self-heal, no Signal-session clearing, and
 // bera-ai's simple reconnect delays (401 clear+3s, 515 8s, 408 6s, else 5s).
+// Baileys is pinned to 7.0.0-rc.9, the exact version the working
+// bera-ai bot runs: on rc14 both VPS bots repeatedly went online after
+// restart but received no fresh commands (2026-12-16), while bera-ai on
+// rc.9 answered .ping on the same hosts/numbers.
 // Cloud-bera's extra machinery around that socket (Postgres bot state,
 // reminders, monitor, online card, inbound logging, fresh append self-chat)
 // is kept; it does not touch the connection. NOTE: file auth means a fresh
@@ -54,7 +58,11 @@ try {
 // making "online but receiving nothing" undiagnosable (2026-12-09).
 // Default warn so crypto/delivery failures surface; BERA_WA_LOG_LEVEL
 // overrides (silent|error|warn|info|debug).
-const logger = pino({ level: process.env.BERA_WA_LOG_LEVEL || 'silent' })
+// Default warn (not silent): silent hid decrypt failures, so a bot that
+// was online but receiving nothing looked identical to a healthy bot
+// (2026-12-16, both VPS bots after pm2 restart). BERA_WA_LOG_LEVEL=silent
+// restores the old quiet behaviour.
+const logger = pino({ level: process.env.BERA_WA_LOG_LEVEL || 'warn' })
 
 // Some BeraHost runtimes expose /persistent in configuration but mount it
 // read-only or not at all. Prefer the configured directory, then fall back to
@@ -77,6 +85,10 @@ let _reconnecting  = false
 let _isOnline      = false
 let _lastConnActivityAt = Date.now()
 let _authKeys      = null
+// Sent-message cache for Baileys getMessage: when a peer fails to
+// decrypt one of our messages it asks for a resend; without getMessage
+// Baileys cannot answer and the retry chain dies silently.
+const _sentMsgCache = new Map()
 
 // Restart-only command failure (2026-12-14, deployment 28): first pair
 // works, after restart the bot connects and sends the online card but
@@ -141,7 +153,23 @@ const ensureHeartbeatTimer = () => {
             if (_hbTick % 4 === 0) {
                 const ageS = Math.round((Date.now() - _lastConnActivityAt) / 1000)
                 console.log(`[HEARTBEAT] online=${_isOnline} lastActivityAge=${ageS}s buffering=${!!c?.ev?.isBuffering?.()}`)
-                if (_isOnline && c) c.sendPresenceUpdate?.('available').catch(() => {})
+                if (_isOnline && c) {
+                    // Probe the socket, don't just trust the online flag:
+                    // a half-open NAT connection never fires
+                    // connection.update close, so the bot stayed
+                    // "online" receiving nothing (2026-12-16). Presence
+                    // with a 10s timeout; failure/hang = dead socket,
+                    // reconnect clean instead of sitting silent.
+                    Promise.race([
+                        c.sendPresenceUpdate('available'),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('presence probe timeout')), 10000))
+                    ]).catch(e => {
+                        if (_activeConn !== c || !_isOnline) return
+                        console.log(`[HEARTBEAT] socket probe failed (${e.message}) — reconnecting`)
+                        _isOnline = false
+                        scheduleReconnect(3000)
+                    })
+                }
             }
         } catch {}
     }, 15000)
@@ -172,7 +200,13 @@ const _noisePatterns = [
     'frame noise', 'frame encode', 'frame decode', 'WA noise',
 ]
 const _isNoise = (args) => {
-    const s = String(args[0] || '').toLowerCase()
+    // Scan every argument, not just the first: libsignal dumps session
+    // objects as a second argument ('Closing session:', { privKey: … }),
+    // which leaked Signal key material into pm2 logs (2026-12-16).
+    const s = args.map(a => {
+        if (typeof a === 'string') return a
+        try { return JSON.stringify(a) || '' } catch { return '' }
+    }).join(' ').toLowerCase()
     return _noisePatterns.some(p => s.includes(p.toLowerCase()))
 }
 const _origLog   = console.log.bind(console)
@@ -457,6 +491,7 @@ const startBot = async () => {
         defaultQueryTimeoutMs: 30000,
         retryRequestDelayMs: 250,
         maxMsgRetryCount: 3,
+        getMessage: async (key) => _sentMsgCache.get(key?.id),
     })
 
     // Track for proper teardown — MUST be set before any listeners are added
@@ -642,7 +677,14 @@ const startBot = async () => {
                 beraLog.sent(to, preview)
             }
         } catch {}
-        return _origSend(jid, content, opts)
+        const sent = await _origSend(jid, content, opts)
+        try {
+            if (sent?.key?.id && sent?.message) {
+                _sentMsgCache.set(sent.key.id, sent.message)
+                if (_sentMsgCache.size > 500) _sentMsgCache.delete(_sentMsgCache.keys().next().value)
+            }
+        } catch {}
+        return sent
     }
 
     conn.ev.on('messages.upsert', async ({ messages, type }) => {
@@ -683,6 +725,12 @@ const startBot = async () => {
             const _preview = msg.key?.fromMe
                 ? JSON.stringify(extractMessageText(msg.message).slice(0, 40))
                 : '""'
+            // Decrypt failures = CIPHERTEXT stubs, no body. Log loudly:
+            // silent stubs looked like "nothing arrived" (2026-12-16).
+            if (!msg.message && msg.messageStubType) {
+                console.log(`[INBOUND] decrypt-stub type=${type} jid=${_jidKind} stub=${msg.messageStubType} params=${JSON.stringify(msg.messageStubParameters || []).slice(0, 120)}`)
+                continue
+            }
             if (!shouldProcessUpsertMessage(type, msg)) {
                 console.log(`[INBOUND] dropped type=${type} fromMe=${!!msg.key?.fromMe} jid=${_jidKind} mtype=${_mtype} age=${_ageS}s hasMsg=${!!msg.message} text=${_preview}`)
                 continue
