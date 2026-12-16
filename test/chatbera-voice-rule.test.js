@@ -105,3 +105,12 @@ test('a skipped message gets no fromVoiceNote marker', async () => {
     assert.equal(result.status, 'skip')
     assert.equal(m.fromVoiceNote, undefined)
 })
+
+test('group voice-only (.voice auto on in group) always voices, no first-3 limit', () => {
+    assert.equal(shouldVoiceReply({ groupVoiceOnly: true, repliesSent: 0 }), true)
+    assert.equal(shouldVoiceReply({ groupVoiceOnly: true, repliesSent: 3 }), true)
+    assert.equal(shouldVoiceReply({ groupVoiceOnly: true, repliesSent: 100 }), true)
+    // Explicit owner opt-in survives the kill switch, like voice mode.
+    assert.equal(shouldVoiceReply({ groupVoiceOnly: true, repliesSent: 9, ruleEnabled: false }), true)
+    assert.equal(shouldVoiceReply({ groupVoiceOnly: false, repliesSent: 9 }), false)
+})

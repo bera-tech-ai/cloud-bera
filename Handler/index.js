@@ -1178,7 +1178,15 @@ const handleMessage = async (conn, rawMsg) => {
                           // reply is never lost and never sent twice.
                           const { shouldVoiceReply } = require('../Library/actions/voice-reply-rule')
                           const repliesSent = Number(chatberaPrefs.replyCounts?.[chat]) || 0
-                          const wantVoice = shouldVoiceReply({ fromVoiceNote: m.fromVoiceNote === true, voiceModeOn: voiceRepliesEnabled, repliesSent })
+                          // Group voice-only: owner ran `.voice auto on`
+                          // inside this group (chatbera.voiceChats[chat]).
+                          // Every ChatBera reply here is a voice note
+                          // INSTEAD of text — no first-3 limit. The voice
+                          // branch below replaces the text and only falls
+                          // back to text if TTS cannot send, so a reply
+                          // is never lost.
+                          const groupVoiceOnly = m.isGroup && chatberaPrefs.voiceChats?.[chat] === true
+                          const wantVoice = shouldVoiceReply({ fromVoiceNote: m.fromVoiceNote === true, voiceModeOn: voiceRepliesEnabled, groupVoiceOnly, repliesSent })
                           let replySent = false
                           if (voiceRepliesEnabled) {
                               await sendGroupReply(conn, m, result.reply)

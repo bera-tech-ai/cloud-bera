@@ -24,10 +24,13 @@ const isVoiceReplyRuleEnabled = (env = process.env) => env.BERA_CHATBERA_VOICE_R
 //   fromVoiceNote — the incoming message began as a voice note (transcribed
 //                   by voice-listen; marked m.fromVoiceNote / m.isVoiceNote)
 //   voiceModeOn   — per-sender voice mode is on for this sender
+//   groupVoiceOnly — owner ran `.voice auto on` in this group: every
+//                   ChatBera reply there is a voice note instead of text,
+//                   with no first-3 limit
 //   repliesSent   — ChatBera replies already sent in this chat before this one
 //   ruleEnabled   — kill-switch state; defaults to reading the environment
-const shouldVoiceReply = ({ fromVoiceNote = false, voiceModeOn = false, repliesSent = 0, ruleEnabled } = {}) => {
-    if (voiceModeOn) return true
+const shouldVoiceReply = ({ fromVoiceNote = false, voiceModeOn = false, groupVoiceOnly = false, repliesSent = 0, ruleEnabled } = {}) => {
+    if (voiceModeOn || groupVoiceOnly) return true
     const enabled = ruleEnabled === undefined ? isVoiceReplyRuleEnabled() : ruleEnabled === true
     if (!enabled) return false
     if (fromVoiceNote) return true
