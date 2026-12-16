@@ -38,6 +38,7 @@ const { initDb } = require('../Database')
 const { handleMessage, handleGroupEvents, handleAntiDelete, handleAntiEdit } = require('../Handler')
 const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
 const { createAppStateKeyRecovery } = require('../Library/lib/app-state-key-recovery')
+const { installServerSyncGuard } = require('../Library/lib/server-sync-guard')
 const config = require('../Config')
 
 let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir || './session')
@@ -514,6 +515,17 @@ const startBot = async () => {
     _activeConn   = conn
     global.conn   = conn
     _authKeys     = state.keys
+    // Stop Baileys' internal app-state resync trigger: a server_sync
+    // notification makes rc.9 resyncAppState() internally, which got
+    // 429 rate-overlimit after restart, rolled back, stream-errored
+    // (disconnect 500) and left the reconnected bot online but silent
+    // with fresh commands queued behind the same notification
+    // (2026-12-16). The bot consumes no app state; ack-and-drop
+    // server_sync, forward all other notifications untouched. See
+    // Library/lib/server-sync-guard.js.
+    if (!installServerSyncGuard(conn, msg => console.log(chalk.yellow(msg)))) {
+        console.log(chalk.yellow('[SYNC] server_sync guard not installed (no notification listener yet)'))
+    }
     console.log('[SOCKET] socket created, waiting for connection.update')
     // Watchdog: restored session that never reaches open/close in 75s is a
     // stalled handshake — terminate and reconnect instead of sitting dead.
