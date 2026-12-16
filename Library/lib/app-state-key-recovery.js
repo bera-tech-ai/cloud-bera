@@ -56,6 +56,19 @@ const requestAppStateSyncKeys = async (conn, keyIds) => {
 // spontaneously right after pairing) ask the phone for the key, retry
 // on an interval while it stays missing, and resync the parked
 // collections when creds.update reports myAppStateKeyId.
+//
+// keyArrived must ONLY resync when that key was actually missing.
+// The phone re-shares the app-state sync key on (nearly) every
+// connect, so creds.update { myAppStateKeyId } fires on every restart
+// even when the key was already in the restored session. Resyncing
+// all five collections on every such event (the old behaviour) made
+// WhatsApp answer 429 "rate-overlimit", the sync transaction rolled
+// back (500), and — because Baileys' resyncAppState is a buffered
+// function — inbound events sat in the event buffer while it ran.
+// The working bera-ai bot never calls resyncAppState at all; Baileys
+// itself only resyncs collections blocked on a missing key. Match
+// that: no missing key, no resync. (2026-12-16, both VPS bots online
+// with heartbeat but .ping never inbound after restart.)
 const createAppStateKeyRecovery = ({
     getConn,
     hasKey,
@@ -63,13 +76,24 @@ const createAppStateKeyRecovery = ({
     firstDelayMs = 15000,
     retryMs = 60000,
     maxAttempts = 10,
+    // Minimum gap between resyncs, and the backoff before retrying a
+    // resync WhatsApp rate-limited (429). A full resync is expensive
+    // and rate-limited server-side; never hammer it.
+    resyncCooldownMs = 5 * 60 * 1000,
+    maxResyncRetries = 3,
+    nowFn = Date.now,
     setTimeoutFn = setTimeout,
     clearTimeoutFn = clearTimeout
 } = {}) => {
     const missing = new Set()
     let timer = null
+    let resyncTimer = null
     let attempts = 0
     let stopped = false
+    let resyncInFlight = false
+    let pendingResync = false
+    let resyncRetries = 0
+    let lastResyncAt = 0
 
     const schedule = delay => {
         if (stopped || timer || !missing.size) return
@@ -78,6 +102,46 @@ const createAppStateKeyRecovery = ({
             attempt().catch(error => log(`[SYNC-KEY] recovery attempt failed: ${error.message}`))
         }, delay)
         timer?.unref?.()
+    }
+
+    const scheduleResyncRetry = () => {
+        if (stopped || resyncTimer || resyncRetries >= maxResyncRetries) return
+        resyncRetries += 1
+        resyncTimer = setTimeoutFn(() => {
+            resyncTimer = null
+            doResync().catch(() => {})
+        }, resyncCooldownMs)
+        resyncTimer?.unref?.()
+    }
+
+    // Single-flight, cooldown-gated resync of the parked collections.
+    // Only ever runs when a key we noted missing has arrived
+    // (pendingResync); a rate-limited (429) resync backs off for the
+    // cooldown instead of retrying into the limit.
+    const doResync = async () => {
+        if (stopped || !pendingResync || resyncInFlight) return false
+        const waitMs = lastResyncAt + resyncCooldownMs - nowFn()
+        if (lastResyncAt && waitMs > 0) {
+            scheduleResyncRetry()
+            return false
+        }
+        const conn = getConn?.()
+        if (!conn || typeof conn.resyncAppState !== 'function') return false
+        resyncInFlight = true
+        lastResyncAt = nowFn()
+        try {
+            await conn.resyncAppState(ALL_COLLECTIONS, false)
+            pendingResync = false
+            resyncRetries = 0
+            log('[SYNC-KEY] App-state sync key received; parked collections resynced')
+            return true
+        } catch (error) {
+            log(`[SYNC-KEY] Resync after key arrival failed: ${error.message}; backing off ${Math.round(resyncCooldownMs / 1000)}s before retry`)
+            scheduleResyncRetry()
+            return false
+        } finally {
+            resyncInFlight = false
+        }
     }
 
     const attempt = async () => {
@@ -91,6 +155,10 @@ const createAppStateKeyRecovery = ({
             }
             if (!missing.size) {
                 attempts = 0
+                // Key landed in the store without a creds.update we
+                // saw — collections may still be parked on it.
+                pendingResync = true
+                await doResync()
                 return
             }
         }
@@ -115,37 +183,36 @@ const createAppStateKeyRecovery = ({
             missing.add(String(id))
             if (isNew) {
                 attempts = 0
+                resyncRetries = 0
                 log(`[SYNC-KEY] App-state sync key ${id} is missing; will ask the phone to share it`)
             }
             schedule(firstDelayMs)
         },
         // creds.update { myAppStateKeyId } — the share arrived and Baileys
-        // stored the key. Clear the missing set and resync everything
-        // that parked.
+        // stored the key. ONLY resync if this key was actually missing:
+        // the phone re-shares it on every connect, and resyncing all
+        // collections each time gets 429 rate-overlimit from WhatsApp
+        // and buffers inbound events while it runs (2026-12-16).
         async keyArrived(id) {
-            if (id) missing.delete(String(id))
+            const wasMissing = id ? missing.delete(String(id)) : false
+            if (!wasMissing) return false
             if (missing.size) return false
             attempts = 0
             if (timer) {
                 clearTimeoutFn(timer)
                 timer = null
             }
-            const conn = getConn?.()
-            if (conn && typeof conn.resyncAppState === 'function') {
-                try {
-                    await conn.resyncAppState(ALL_COLLECTIONS, false)
-                    log('[SYNC-KEY] App-state sync key received; parked collections resynced')
-                } catch (error) {
-                    log(`[SYNC-KEY] Resync after key arrival failed: ${error.message}`)
-                }
-            }
+            pendingResync = true
+            await doResync()
             return true
         },
         missingIds: () => [...missing],
         stop() {
             stopped = true
             if (timer) clearTimeoutFn(timer)
+            if (resyncTimer) clearTimeoutFn(resyncTimer)
             timer = null
+            resyncTimer = null
         }
     }
 }
