@@ -488,6 +488,19 @@ const startBot = async () => {
         browser: ['Ubuntu', 'Chrome', '22.0.0'],
         markOnlineOnConnect: true,
         syncFullHistory: false,
+        // syncFullHistory:false alone does NOT stop history sync in
+        // Baileys rc.9: the default shouldSyncHistoryMessage still
+        // accepts RECENT, so on a session whose accountSyncCounter is
+        // still 0 every (re)connect buffers events awaiting initial
+        // sync, then upsertMessage downloads the history blob AND
+        // resyncs all app-state collections — inside Baileys'
+        // messageMutex. If that sync query times out (429, 2026-12-16)
+        // rc.9's resync loop never exits, the mutex is held forever,
+        // and fresh commands queue behind it: online, online-card echo
+        // inbound, then silence with no [INBOUND] for .ping. The bot
+        // keeps no chat history store, so never process history sync;
+        // Baileys then goes straight Online and flushes the buffer.
+        shouldSyncHistoryMessage: () => false,
         generateHighQualityLinkPreview: false,
         keepAliveIntervalMs: 20000,   // slightly longer to reduce keepalive noise
         connectTimeoutMs:   90000,    // 90s gives more time before 408
@@ -516,8 +529,11 @@ const startBot = async () => {
 
     conn.ev.on('connection.update', async (update) => {
         _lastConnActivityAt = Date.now()
-        const { connection, lastDisconnect, qr } = update
+        const { connection, lastDisconnect, qr, receivedPendingNotifications } = update
         if (connection) console.log(`[SOCKET] connection.update: ${connection}`)
+        if (receivedPendingNotifications) {
+            console.log(`[SOCKET] pending notifications received accountSyncCounter=${state.creds?.accountSyncCounter || 0}`)
+        }
         if (connection === 'open') _isOnline = true
         if (connection === 'close') _isOnline = false
 
@@ -652,6 +668,13 @@ const startBot = async () => {
     })
 
     conn.ev.on('creds.update', saveCreds)
+    // History sync is disabled (shouldSyncHistoryMessage above); if a
+    // history set still arrives, log counts only — messages absorbed
+    // into a history set never reach messages.upsert, so this line is
+    // the tell for that loss path. Content stays out of the log.
+    conn.ev.on('messaging-history.set', ({ chats, contacts, messages, syncType }) => {
+        console.log(`[HISTORY] set syncType=${syncType} chats=${chats?.length || 0} contacts=${contacts?.length || 0} messages=${messages?.length || 0}`)
+    })
     conn.ev.on('creds.update', update => {
         if (update?.myAppStateKeyId) {
             _appStateKeyRecovery.keyArrived(update.myAppStateKeyId).catch(() => {})
