@@ -37,8 +37,6 @@ const axios = require('axios')
 const { initDb } = require('../Database')
 const { handleMessage, handleGroupEvents, handleAntiDelete, handleAntiEdit } = require('../Handler')
 const { shouldProcessUpsertMessage } = require('../Library/lib/upsert-filter')
-const { createAppStateKeyRecovery } = require('../Library/lib/app-state-key-recovery')
-const { installServerSyncGuard } = require('../Library/lib/server-sync-guard')
 const config = require('../Config')
 
 let SESSION_DIR = path.resolve(process.env.BERA_SESSION_DIR || config.sessionDir || './session')
@@ -55,15 +53,8 @@ try {
         if (legacy) { console.log(`[SESSION] Adopting legacy auth dir ${legacy}`); SESSION_DIR = legacy }
     }
 } catch {}
-// Baileys logger: 'silent' hid decrypt failures (Bad MAC / no session),
-// making "online but receiving nothing" undiagnosable (2026-12-09).
-// Default warn so crypto/delivery failures surface; BERA_WA_LOG_LEVEL
-// overrides (silent|error|warn|info|debug).
-// Default warn (not silent): silent hid decrypt failures, so a bot that
-// was online but receiving nothing looked identical to a healthy bot
-// (2026-12-16, both VPS bots after pm2 restart). BERA_WA_LOG_LEVEL=silent
-// restores the old quiet behaviour.
-const logger = pino({ level: process.env.BERA_WA_LOG_LEVEL || 'warn' })
+// Exact bera-ai parity: silent Baileys logger.
+const logger = pino({ level: 'silent' })
 
 // Some BeraHost runtimes expose /persistent in configuration but mount it
 // read-only or not at all. Prefer the configured directory, then fall back to
@@ -83,32 +74,6 @@ const PHONE_FILE = path.join(SESSION_DIR, '.phone')
 // ── Socket lifecycle tracking — prevents dual-socket crypto conflicts ──────
 let _activeConn    = null
 let _reconnecting  = false
-let _isOnline      = false
-let _lastConnActivityAt = Date.now()
-let _authKeys      = null
-// Sent-message cache for Baileys getMessage: when a peer fails to
-// decrypt one of our messages it asks for a resend; without getMessage
-// Baileys cannot answer and the retry chain dies silently.
-const _sentMsgCache = new Map()
-
-// Restart-only command failure (2026-12-14, deployment 28): first pair
-// works, after restart the bot connects and sends the online card but
-// fresh commands never arrive — only old append replay, then silence.
-// PR #95's bera-ai parity removed the app-state sync-key recovery and
-// the event-buffer safety flush. On a restored session the sync key
-// can be missing (archive saved before the phone shared it), every
-// sync collection parks, Baileys keeps events buffered, and nothing
-// asks the phone for the key or flushes the buffer. Restore both
-// pieces only; the socket lifecycle stays bera-ai-simple.
-const _appStateKeyRecovery = createAppStateKeyRecovery({
-    getConn: () => _activeConn,
-    hasKey: async id => {
-        if (!_authKeys) return false
-        const found = await _authKeys.get('app-state-sync-key', [id])
-        return found?.[id] != null
-    },
-    log: msg => console.log(chalk.yellow(msg))
-})
 
 
 const closeActiveConn = async () => {
@@ -134,47 +99,6 @@ const scheduleReconnect = (delayMs = 5000) => {
             setTimeout(() => startBot().catch(() => {}), 10000)
         })
     }, delayMs)
-}
-
-// Heartbeat + buffer-flush timer — started BEFORE makeWASocket so a
-// restored-session socket freeze is visible: if [HEARTBEAT] lines keep
-// firing the process is alive and the handshake is stalled; if they stop,
-// the process itself froze (host). Deployment 30, 2026-12-15.
-const ensureHeartbeatTimer = () => {
-    if (global._beraFlushTimer) return
-    let _hbTick = 0
-    global._beraFlushTimer = setInterval(() => {
-        try {
-            const c = _activeConn
-            if (c?.ev?.isBuffering?.()) {
-                const flushed = c.ev.flush()
-                console.log(`[BUFFER] safety flush released buffered events: ${flushed}`)
-            }
-            _hbTick += 1
-            if (_hbTick % 4 === 0) {
-                const ageS = Math.round((Date.now() - _lastConnActivityAt) / 1000)
-                console.log(`[HEARTBEAT] online=${_isOnline} lastActivityAge=${ageS}s buffering=${!!c?.ev?.isBuffering?.()}`)
-                if (_isOnline && c) {
-                    // Probe the socket, don't just trust the online flag:
-                    // a half-open NAT connection never fires
-                    // connection.update close, so the bot stayed
-                    // "online" receiving nothing (2026-12-16). Presence
-                    // with a 10s timeout; failure/hang = dead socket,
-                    // reconnect clean instead of sitting silent.
-                    Promise.race([
-                        c.sendPresenceUpdate('available'),
-                        new Promise((_, reject) => setTimeout(() => reject(new Error('presence probe timeout')), 10000))
-                    ]).catch(e => {
-                        if (_activeConn !== c || !_isOnline) return
-                        console.log(`[HEARTBEAT] socket probe failed (${e.message}) — reconnecting`)
-                        _isOnline = false
-                        scheduleReconnect(3000)
-                    })
-                }
-            }
-        } catch {}
-    }, 15000)
-    global._beraFlushTimer.unref?.()
 }
 
 // ── Suppress all internal crypto / pre-key / baileys noise ───────────────
@@ -476,8 +400,6 @@ const startBot = async () => {
         }
     }
 
-    ensureHeartbeatTimer()
-    console.log(`[SOCKET] creating socket registered=${!!state.creds.registered}`)
     const conn = makeWASocket({
         version,
         logger,
@@ -489,65 +411,51 @@ const startBot = async () => {
         browser: ['Ubuntu', 'Chrome', '22.0.0'],
         markOnlineOnConnect: true,
         syncFullHistory: false,
-        // syncFullHistory:false alone does NOT stop history sync in
-        // Baileys rc.9: the default shouldSyncHistoryMessage still
-        // accepts RECENT, so on a session whose accountSyncCounter is
-        // still 0 every (re)connect buffers events awaiting initial
-        // sync, then upsertMessage downloads the history blob AND
-        // resyncs all app-state collections — inside Baileys'
-        // messageMutex. If that sync query times out (429, 2026-12-16)
-        // rc.9's resync loop never exits, the mutex is held forever,
-        // and fresh commands queue behind it: online, online-card echo
-        // inbound, then silence with no [INBOUND] for .ping. The bot
-        // keeps no chat history store, so never process history sync;
-        // Baileys then goes straight Online and flushes the buffer.
-        shouldSyncHistoryMessage: () => false,
+        // Do NOT override shouldSyncHistoryMessage. PR #109 set it to
+        // () => false to stop the initial-sync resync stall, but that
+        // diverged from the working bera-ai socket (which leaves the
+        // Baileys default: accept everything except FULL) and Baileys
+        // rc.9 explicitly warns disabling all sync "prevents Baileys
+        // from accessing initial LID mappings, leading to instability
+        // and session errors". With sync disabled accountSyncCounter
+        // never increments and initial LID mappings are never stored,
+        // so every restart is a first connection again: online,
+        // online-card append echo, "timed out waiting for message",
+        // heartbeat — and fresh self-chat .ping (LID-addressed) never
+        // reaches messages.upsert (2026-12-16, after PR #111; no
+        // server_sync/429 in logs, guard never fired). Fresh pair
+        // works because the phone shares mappings during pairing;
+        // restart loses them. Restoring the default lets initial
+        // sync complete once, increments accountSyncCounter, stores
+        // LID mappings, and later restarts skip the sync wait
+        // (chats.js: accountSyncCounter > 0 goes straight Online).
+        // Connection copied exactly from working bera-ai
+        // (bera-tech-ai/bera-ai Connection/start.js): no getMessage,
+        // no server_sync guard, no app-state key recovery, no
+        // heartbeat/buffer-flush/presence probe, no watchdog,
+        // silent logger. Cloud extras live outside the socket
+        // (handler routing, online card, reminders/promos).
         generateHighQualityLinkPreview: false,
         keepAliveIntervalMs: 20000,   // slightly longer to reduce keepalive noise
         connectTimeoutMs:   90000,    // 90s gives more time before 408
         defaultQueryTimeoutMs: 30000,
         retryRequestDelayMs: 250,
         maxMsgRetryCount: 3,
-        getMessage: async (key) => _sentMsgCache.get(key?.id),
     })
 
     // Track for proper teardown — MUST be set before any listeners are added
     _activeConn   = conn
     global.conn   = conn
-    _authKeys     = state.keys
-    // Stop Baileys' internal app-state resync trigger: a server_sync
-    // notification makes rc.9 resyncAppState() internally, which got
-    // 429 rate-overlimit after restart, rolled back, stream-errored
-    // (disconnect 500) and left the reconnected bot online but silent
-    // with fresh commands queued behind the same notification
-    // (2026-12-16). The bot consumes no app state; ack-and-drop
-    // server_sync, forward all other notifications untouched. See
-    // Library/lib/server-sync-guard.js.
-    if (!installServerSyncGuard(conn, msg => console.log(chalk.yellow(msg)))) {
-        console.log(chalk.yellow('[SYNC] server_sync guard not installed (no notification listener yet)'))
-    }
-    console.log('[SOCKET] socket created, waiting for connection.update')
-    // Watchdog: restored session that never reaches open/close in 75s is a
-    // stalled handshake — terminate and reconnect instead of sitting dead.
-    setTimeout(() => {
-        if (_activeConn === conn && !_isOnline) {
-            console.log('[SOCKET] watchdog: no open in 75s, terminating and reconnecting')
-            scheduleReconnect(3000)
-        }
-    }, 75000).unref?.()
 
 
     let pairingRequested = false
 
     conn.ev.on('connection.update', async (update) => {
-        _lastConnActivityAt = Date.now()
         const { connection, lastDisconnect, qr, receivedPendingNotifications } = update
         if (connection) console.log(`[SOCKET] connection.update: ${connection}`)
         if (receivedPendingNotifications) {
             console.log(`[SOCKET] pending notifications received accountSyncCounter=${state.creds?.accountSyncCounter || 0}`)
         }
-        if (connection === 'open') _isOnline = true
-        if (connection === 'close') _isOnline = false
 
         if (qr && phoneNumber && !pairingRequested) {
             pairingRequested = true
@@ -603,6 +511,7 @@ const startBot = async () => {
             const botJid = jidNormalizedUser(conn.user?.id || '')
             beraLog.divider()
             beraLog.sys(`✅  Online as ${conn.user?.name || 'Bera AI'}  (${botJid})`)
+            console.log(`[SOCKET] accountSyncCounter=${state.creds?.accountSyncCounter || 0} meLid=${state.creds?.me?.lid ? 'present' : 'missing'}`)
             beraLog.sys(`🤖  ${config.botName} is armed and ready`)
             beraLog.divider()
             startReminderLoop(conn)
@@ -613,19 +522,6 @@ const startBot = async () => {
                 startScheduledPromoLoop(conn)
             } catch (e) { console.error('[PROMO] Promo loop failed to start:', e.message) }
             startBioLoop(conn)
-            ;(async () => {
-                try {
-                    const keyId = state.creds?.myAppStateKeyId
-                    if (state.creds?.registered && keyId) {
-                        const found = await state.keys.get('app-state-sync-key', [keyId])
-                        if (found?.[keyId] == null) _appStateKeyRecovery.noteMissing(keyId)
-                        else console.log('[SYNC-KEY] App-state sync key present in restored session')
-                    } else if (state.creds?.registered) {
-                        console.log('[SYNC-KEY] Registered session has no myAppStateKeyId yet')
-                    }
-                } catch {}
-                try { await conn.sendPresenceUpdate('available') } catch {}
-            })()
             // ── Set global._conn so monitor alerts can reach WhatsApp ────────
             global._conn = conn
 
@@ -680,18 +576,6 @@ const startBot = async () => {
     })
 
     conn.ev.on('creds.update', saveCreds)
-    // History sync is disabled (shouldSyncHistoryMessage above); if a
-    // history set still arrives, log counts only — messages absorbed
-    // into a history set never reach messages.upsert, so this line is
-    // the tell for that loss path. Content stays out of the log.
-    conn.ev.on('messaging-history.set', ({ chats, contacts, messages, syncType }) => {
-        console.log(`[HISTORY] set syncType=${syncType} chats=${chats?.length || 0} contacts=${contacts?.length || 0} messages=${messages?.length || 0}`)
-    })
-    conn.ev.on('creds.update', update => {
-        if (update?.myAppStateKeyId) {
-            _appStateKeyRecovery.keyArrived(update.myAppStateKeyId).catch(() => {})
-        }
-    })
 
     // ── Patch sendMessage to log outgoing messages ────────────────────────
     const _origSend = conn.sendMessage.bind(conn)
@@ -715,14 +599,7 @@ const startBot = async () => {
                 beraLog.sent(to, preview)
             }
         } catch {}
-        const sent = await _origSend(jid, content, opts)
-        try {
-            if (sent?.key?.id && sent?.message) {
-                _sentMsgCache.set(sent.key.id, sent.message)
-                if (_sentMsgCache.size > 500) _sentMsgCache.delete(_sentMsgCache.keys().next().value)
-            }
-        } catch {}
-        return sent
+        return _origSend(jid, content, opts)
     }
 
     conn.ev.on('messages.upsert', async ({ messages, type }) => {
@@ -730,7 +607,6 @@ const startBot = async () => {
         // watchdog's activity clock (it otherwise only ticks on
         // connection.update, which is what made a half-open socket
         // invisible to it) and clear any probe suspicion.
-        _lastConnActivityAt = Date.now()
         // 'notify' batches are processed whole, exactly as before. The
         // owner's own phone messages (self-chat, incl. voice notes) arrive
         // as 'append' instead — process only the fresh fromMe ones and
