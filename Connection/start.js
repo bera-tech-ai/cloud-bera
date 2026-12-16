@@ -181,7 +181,10 @@ const ensureHeartbeatTimer = () => {
 // exchanges and any other internal chatter that isn't useful at runtime.
 const _noisePatterns = [
     // Signal Protocol session objects
-    'Closing session:', 'Closing open session', 'Decrypted message with closed session',
+    // No trailing colon: rc.9 libsignal logs bare 'Closing session'
+    // (seen in pm2 logs 2026-12-16) and the session object follows.
+    'Closing session', 'Closing open session', 'Decrypted message with closed session',
+    '"privKey"', '"rootKey"', '"ephemeralKeyPair"', '"remoteIdentityKey"',
     '_chains:', 'registrationId:', 'currentRatchet:', 'ephemeralKeyPair:',
     'pubKey: <Buffer', 'privKey: <Buffer', 'lastRemoteEphemeralKey:',
     'previousCounter:', 'rootKey: <Buffer', 'indexInfo:', 'baseKey: <Buffer',

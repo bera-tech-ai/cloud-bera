@@ -133,3 +133,73 @@ test('keyArrived clears missing and resyncs parked collections', async () => {
     assert.equal(timers.pending.length, 0)
     recovery.stop()
 })
+
+test('keyArrived with nothing missing does NOT resync (phone re-shares key every connect)', async () => {
+    const resynced = []
+    const conn = {
+        user: { id: '254787527753@s.whatsapp.net' },
+        relayMessage: async () => {},
+        resyncAppState: async collections => { resynced.push(collections) }
+    }
+    const recovery = createAppStateKeyRecovery({ getConn: () => conn, hasKey: async () => true })
+    // Restored session already has the key; creds.update still fires.
+    assert.equal(await recovery.keyArrived('AAAAAPFG'), false)
+    assert.equal(await recovery.keyArrived('AAAAAPFG'), false)
+    assert.equal(resynced.length, 0)
+    recovery.stop()
+})
+
+test('repeated keyArrived after a missing key resyncs only once', async () => {
+    const timers = fakeTimers()
+    const resynced = []
+    const conn = {
+        user: { id: '254787527753@s.whatsapp.net' },
+        relayMessage: async () => {},
+        resyncAppState: async collections => { resynced.push(collections) }
+    }
+    const recovery = createAppStateKeyRecovery({
+        getConn: () => conn,
+        hasKey: async () => false,
+        setTimeoutFn: timers.setTimeoutFn,
+        clearTimeoutFn: timers.clearTimeoutFn
+    })
+    recovery.noteMissing('AAAAAPFG')
+    assert.equal(await recovery.keyArrived('AAAAAPFG'), true)
+    assert.equal(await recovery.keyArrived('AAAAAPFG'), false)
+    assert.equal(resynced.length, 1)
+    recovery.stop()
+})
+
+test('rate-limited resync backs off and retries after cooldown, not immediately', async () => {
+    const timers = fakeTimers()
+    let now = 1000000
+    let calls = 0
+    const conn = {
+        user: { id: '254787527753@s.whatsapp.net' },
+        relayMessage: async () => {},
+        resyncAppState: async () => {
+            calls += 1
+            if (calls === 1) throw new Error('rate-overlimit')
+        }
+    }
+    const recovery = createAppStateKeyRecovery({
+        getConn: () => conn,
+        hasKey: async () => false,
+        resyncCooldownMs: 300000,
+        nowFn: () => now,
+        setTimeoutFn: timers.setTimeoutFn,
+        clearTimeoutFn: timers.clearTimeoutFn
+    })
+    recovery.noteMissing('AAAAAPFG')
+    await recovery.keyArrived('AAAAAPFG')
+    assert.equal(calls, 1)
+    // One retry scheduled at the cooldown, none sooner.
+    const retry = timers.pending.find(t => t.ms === 300000)
+    assert.ok(retry, 'expected a cooldown retry timer')
+    now += 300000
+    await timers.fireNext()
+    // fireNext may have fired the grace timer first; drain the rest.
+    while (timers.pending.length) await timers.fireNext()
+    assert.equal(calls, 2)
+    recovery.stop()
+})
