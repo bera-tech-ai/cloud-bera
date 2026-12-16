@@ -1,5 +1,20 @@
 const axios = require('axios')
-let StaticMaps = null; try { StaticMaps = require('staticmaps'); } catch {}
+// staticmaps pulls in sharp/libvips (native). It must NOT load at startup:
+// this file is required by the command loader on every boot, and a second
+// libvips copy in the process (staticmaps' sharp vs the sharp Baileys loads
+// for image thumbnails) heap-corrupts and aborts the whole bot with
+// "munmap_chunk(): invalid pointer" right after it comes online
+// (2026-12-16 crash loop). Load it lazily, only when .distance runs, and
+// keep exactly one sharp version in the tree (package.json overrides).
+let StaticMaps = null
+let staticMapsTried = false
+function loadStaticMaps() {
+    if (!staticMapsTried) {
+        staticMapsTried = true
+        try { StaticMaps = require('staticmaps') } catch { StaticMaps = null }
+    }
+    return StaticMaps
+}
 const path = require('path')
 const fs = require('fs')
 
@@ -79,9 +94,15 @@ module.exports = {
                 ? `${Math.round(distanceKm * 1000)} m`
                 : `${distanceKm.toFixed(2)} km`
 
+            const StaticMapsClass = loadStaticMaps()
+            if (!StaticMapsClass) {
+                await sock.sendMessage(m.chat, { react: { text: '💤', key: m.key } })
+                return reply('`✘ Map renderer unavailable on this host`')
+            }
+
             await ensurePinImage()
 
-            const map = new StaticMaps({ width: 800, height: 600 })
+            const map = new StaticMapsClass({ width: 800, height: 600 })
 
             map.addLine({
                 coords: routeCoords,
