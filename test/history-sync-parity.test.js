@@ -28,10 +28,20 @@ test('socket matches bera-ai history sync: full history off, no sync override', 
     assert.doesNotMatch(startSrc, /shouldSyncHistoryMessage:\s*\(\)\s*=>\s*false/)
 })
 
-test('history sets, pending notifications and sync state are logged for diagnosis', () => {
-    assert.match(startSrc, /receivedPendingNotifications/)
-    assert.match(startSrc, /accountSyncCounter/)
-    assert.match(startSrc, /meLid=/)
+test('connection file is the exact bera-ai copy, cloud hooks only outside socket', () => {
+    // Verbatim bera-ai pieces restored 2026-12-16 (Bera: copy exactly)
+    assert.match(startSrc, /applyBotImage\(conn, botJid\)/)
+    assert.match(startSrc, /BERA AI — ONLINE/)
+    assert.match(startSrc, /scheduleReconnect\(8000\)/)
+    // Cloud logging extras removed: no beraLog, no sendMessage patch,
+    // no inbound fate logging, no socket diagnostics
+    assert.doesNotMatch(startSrc, /beraLog|\[INBOUND\]|accountSyncCounter|receivedPendingNotifications/)
+    assert.doesNotMatch(startSrc, /conn\.sendMessage = async/)
+    // Minimal cloud hooks kept
+    assert.match(startSrc, /shouldProcessUpsertMessage/)
+    assert.match(startSrc, /handleStatusMessage/)
+    assert.match(startSrc, /startScheduledPromoLoop/)
+    assert.match(startSrc, /BERA_SESSION_DIR/)
 })
 
 test('connection copied exactly from bera-ai: no cloud socket extras', () => {
