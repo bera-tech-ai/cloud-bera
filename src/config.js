@@ -116,7 +116,7 @@ const config = {
       const fromEnv = (process.env.AI_PROVIDER_CHAIN || '')
         .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
       // Groq first for Bera AI; provider keys remain individually configured.
-      const defaults = ['groq', 'agnes', 'agnes-claude'];
+      const defaults = ['groq', 'gemini', 'agnes', 'agnes-claude', 'casper'];
       const seen = new Set();
       const out = [];
       for (const n of [...fromEnv, ...defaults]) {
@@ -132,7 +132,7 @@ const config = {
       const fromEnv = (process.env.AI_CODING_CHAIN || '')
         .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
       const defaults = [
-        'apmix', 'agentrouter', 'nvidia', 'groq', 'gemini', 'agnes-claude', 'agnes',
+        'apmix', 'agentrouter', 'nvidia', 'groq', 'gemini', 'agnes-claude', 'agnes', 'casper',
       ];
       const ban = new Set(['openai', 'anthropic', 'grok', 'xai', 'gpt', 'stability']);
       const seen = new Set();
@@ -209,6 +209,18 @@ const config = {
         model: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
         fallbackModel: process.env.GEMINI_FALLBACK_MODEL || 'gemini-1.5-flash',
         style: 'openai',
+      },
+      // Casper (Xcasper) — free, no API key. Last-resort fallback so AI replies
+      // still work when no GROQ/GEMINI/AGNES key is configured. Text-only:
+      // no tool calls (see _casperCompletion in src/ai/client.js).
+      casper: {
+        label: 'Casper (Xcasper free fallback)',
+        baseUrl: (process.env.XCASPER_BASE_URL || process.env.CASPER_BASE_URL || 'https://apiz.xcasper.space').replace(/\/$/, ''),
+        apiKeys: ['free'],
+        model: process.env.CASPER_MODEL || 'xcasper/deepseek',
+        fallbackModel: 'xcasper/publicai',
+        style: 'casper',
+        free: true,
       },
       // Apmix.ai — free tier (deepseek-v4-flash-free + space-bunny-free) + paid models.
       // OpenAI-compatible. Docs: https://apmix.ai/docs  Base: https://api.apmix.ai/v1
