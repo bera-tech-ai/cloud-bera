@@ -1,70 +1,26 @@
-# Bera AI WhatsApp Bot
+# Bera AI v3
 
-A powerful, modular WhatsApp bot built with `toxic-baileys`, developed by **Bera Tech**.
+WhatsApp AI agent by Bruce Bera / Bera Tech.
 
-## Features
-- **Bera AI** — intelligent conversational AI with memory
-- **Own key/auth system** — generate and control all access
-- **Authorized users only** — no key, no access
-- Image understanding, reminders, quoted message context
-- Group management, anti-spam, anti-link, welcome messages
-- Media downloads (TikTok, Instagram, Twitter, Facebook)
-- Music download & playback
-- Image generation & vision analysis
-- Web search, translation
-- GitHub integration, shell access (owner)
-- Auto-bio rotation, scheduled messages
+Stage 1: proven connection/router/agent base, fully rebranded to Bera AI,
+with local Playwright/Chromium/Puppeteer removed. Screenshots use remote
+capture APIs only; nothing browser-related is auto-installed.
 
-## Tech Stack
-- **Runtime**: Node.js 20
-- **WhatsApp Library**: `toxic-baileys`
-- **Database**: `lowdb` v1.0.0 (JSON file)
-- **AI**: Bera AI via configured API endpoint
+## Run (VPS)
 
-## Project Structure
-```
-Connection/start.js   - WhatsApp connection entry point
-Config/index.js       - Bot settings (name, prefix, owner, API endpoint)
-Database/index.js     - lowdb JSON database
-Auth/index.js         - Key generation, validation, revocation
-Handler/index.js      - Message routing and command dispatch
-Commands/
-  general.js          - ping, menu, info, sticker, download
-  key.js              - genkey, activate, revokekey, extendkey, listkeys, checkkey
-  bera.js             - bera AI chat, intent routing, all smart commands
-  group.js            - kick, add, promote, demote, antilink, welcome, tagall
-  admin.js            - ban, broadcast, backup, stats, autoreply, schedule
-  media.js            - imagine, play, tl, see, search
-Library/lib/bera.js   - Bera AI API caller
-session/              - WhatsApp session files (auto-created, gitignored)
-Database/db.json      - Database file (auto-created, gitignored)
-```
+1. Copy `.env.example` to `.env` and fill values on the server only
+   (owner/pairing numbers digits-only, API keys never in chat/Git).
+2. `npm install --omit=dev --ignore-scripts`
+3. Stop any other bot instance on the same WhatsApp number first.
+4. `pm2 start ecosystem.config.cjs` then `pm2 logs bera-ai-v3`
+5. Enter pairing code, wait 1 minute, test `ping`, restart, `ping` again.
+   Only `pm2 save` after restart ping passes.
 
-## Configuration
-Edit `Config/index.js` or set environment variables:
-- `OWNER_NUMBER` — your WhatsApp number (digits only, e.g. `254712345678`)
-- `NICK_API` — Bera AI endpoint
-- `NICK_API_KEY` — API key (optional)
+Trigger name: `bera` (also `bera ai`). Menu: `menu` / `normal menu`.
 
-## Installation
-```bash
-npm install --legacy-peer-deps
-npm start
-```
-
-## Key Commands
-| Command | Description |
-|---|---|
-| `.genkey <number> <days>` | Generate a key (owner only) |
-| `.activate <KEY>` | Activate your key |
-| `.checkkey` | Check your key status |
-
-## Bera AI Commands
-| Command | Description |
-|---|---|
-| `.bera <message>` | Chat with Bera AI |
-| `.nickreset` | Clear conversation memory |
-| `.nickmemory` | View stored history |
-
-## Developer
-Built by **Bera Tech** — [github.com/bera-tech-ai](https://github.com/bera-tech-ai)
+## Stages 2-5 (local, mock-tested)
+- Commands: 491 unique menu commands (93 Bera enhancements + base surface). No sticker commands.
+- Promo/broadcast/reminders/cron: preview + single-use confirm (2 min), paced, persisted, restart resume.
+- ChatBera/voice/status: per-chat enable, group voice replies to anyone, PM voice per sender, status view/like toggles.
+- BeraHost/Agent OS/screenshot+vision agent tools; remote screenshot only, no local browser.
+- Local test: `npm install --omit=dev --ignore-scripts && npm test && npm run check`
