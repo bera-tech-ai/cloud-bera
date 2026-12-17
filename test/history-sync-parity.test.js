@@ -7,48 +7,86 @@ const path = require('path')
 
 const startSrc = fs.readFileSync(
     path.join(__dirname, '..', 'Connection', 'start.js'), 'utf8')
+const pkg = JSON.parse(fs.readFileSync(
+    path.join(__dirname, '..', 'package.json'), 'utf8'))
 
-// Regression (2026-12-16, after PR #111): bot online after restart,
-// online-card append echo inbound, "timed out waiting for message",
-// heartbeat — fresh self-chat .ping never reached messages.upsert.
-// No server_sync/429 in logs, so the PR #111 guard never fired; the
-// remaining socket divergence from the working bera-ai bot was
-// PR #109's shouldSyncHistoryMessage: () => false. Baileys rc.9 warns
-// disabling all sync prevents access to initial LID mappings and
-// causes instability/session errors; accountSyncCounter also never
-// increments, so every restart is a first connection and LID-addressed
-// self-chat commands die below the handler. Fresh pair works (phone
-// shares mappings at pairing), restart does not.
-// Fix: exact bera-ai parity — syncFullHistory false, no
-// shouldSyncHistoryMessage override (Baileys default accepts RECENT,
-// initial sync completes once, counter increments, LID mappings are
-// stored, later restarts go straight Online).
-test('socket matches bera-ai history sync: full history off, no sync override', () => {
-    assert.match(startSrc, /syncFullHistory:\s*false/)
-    assert.doesNotMatch(startSrc, /shouldSyncHistoryMessage:\s*\(\)\s*=>\s*false/)
+// Regression history: PR #109's shouldSyncHistoryMessage: () => false on
+// @whiskeysockets/baileys rc.9 left the bot online-but-silent after
+// restart, so PR #112/#113 copied bera-ai exactly. That still failed
+// (Bad MAC flood 2026-12-17). Bera then directed (2026-12-17): copy the
+// connection exactly from his friend's working ainick bot
+// (lordeagle-tech/ainick), connection part only. Ainick runs the
+// @lordeagle21/baileys fork WITH shouldSyncHistoryMessage: () => false
+// and works, so parity is now with ainick, not bera-ai.
+test('proven ainick versions pinned: baileys fork 4.0.2 + libsignal 6.0.0', () => {
+    assert.equal(pkg.dependencies['@lordeagle21/baileys'], '4.0.2')
+    assert.equal(pkg.dependencies['libsignal'], '6.0.0')
+    assert.equal(pkg.overrides['libsignal'], '6.0.0')
+    assert.equal(pkg.overrides['sharp'], '$sharp')
 })
 
-test('connection file is the exact bera-ai copy, cloud hooks only outside socket', () => {
-    // Verbatim bera-ai pieces restored 2026-12-16 (Bera: copy exactly)
+test('socket options match ainick exactly', () => {
+    assert.match(startSrc, /autoReconnect: false/)
+    assert.match(startSrc, /browser: Browsers\.ubuntu\('Chrome'\)/)
+    assert.match(startSrc, /pino\(\{ level: process\.env\.BAILEYS_LOG_LEVEL \|\| 'silent' \}\)/)
+    assert.match(startSrc, /printQRInTerminal: false/)
+    assert.match(startSrc, /syncFullHistory: false/)
+    assert.match(startSrc, /markOnlineOnConnect: true/)
+    assert.match(startSrc, /emitOwnEvents: true/)
+    assert.match(startSrc, /PAIRING_CONNECT_TIMEOUT_MS \|\| 120000/)
+    assert.match(startSrc, /defaultQueryTimeoutMs: 60000/)
+    assert.match(startSrc, /keepAliveIntervalMs: 25000/)
+    assert.match(startSrc, /retryRequestDelayMs: 2000/)
+    assert.match(startSrc, /shouldSyncHistoryMessage: \(\) => false/)
+    assert.match(startSrc, /getMessage: async/)
+    assert.match(startSrc, /makeCacheableSignalKeyStore\(state\.keys, baileysLogger\)/)
+    // Cloud-only socket extras removed
+    assert.doesNotMatch(startSrc, /generateHighQualityLinkPreview|maxMsgRetryCount|maxReconnectAttempts/)
+})
+
+test('ainick pairing grace and reconnect rules', () => {
+    assert.match(startSrc, /PAIRING_GRACE_MS \|\| 180000/)
+    assert.match(startSrc, /isInPairingGrace\(\)/)
+    // 440 conflict waits 45s instead of fighting the other instance
+    assert.match(startSrc, /connectionReplaced/)
+    assert.match(startSrc, /scheduleReconnect\(45000\)/)
+    // 515 reconnects after 1.5s; 401 archives (never deletes) the session
+    assert.match(startSrc, /scheduleReconnect\(1500\)/)
+    assert.match(startSrc, /archiveDeadSession/)
+    assert.match(startSrc, /session_dead_/)
+    assert.doesNotMatch(startSrc, /rmSync\(SESSION_DIR/)
+    // Exponential backoff 3s doubling capped 90s, attempts capped 6
+    assert.match(startSrc, /Math\.min\(reconnectAttempts \+ 1, 6\)/)
+    assert.match(startSrc, /Math\.min\(3000 \* Math\.pow\(2, reconnectAttempts - 1\), 90000\)/)
+    // Single socket / single timer guards
+    assert.match(startSrc, /connectInProgress/)
+    assert.match(startSrc, /if \(shuttingDown \|\| reconnectTimer\) return/)
+})
+
+test('ainick presence keepalive, ping watchdog, clean shutdown', () => {
+    assert.match(startSrc, /sendPresenceUpdate\('available'\)/)
+    assert.match(startSrc, /WS_PING_INTERVAL_MS \|\| 45000/)
+    assert.match(startSrc, /__missedPongs >= 2/)
+    assert.match(startSrc, /beginShutdown\(\)/)
+    assert.match(startSrc, /'SIGINT', 'SIGTERM'/)
+})
+
+test('session dir pinned repo-relative, BERA_SESSION_DIR still wins', () => {
+    assert.match(startSrc, /path\.join\(REPO_ROOT, 'session'\)/)
+    assert.match(startSrc, /BERA_SESSION_DIR/)
+    assert.doesNotMatch(startSrc, /path\.resolve\('\.\/sessions'\)/)
+})
+
+test('cloud hooks kept outside the socket', () => {
     assert.match(startSrc, /applyBotImage\(conn, botJid\)/)
     assert.match(startSrc, /BERA AI — ONLINE/)
-    assert.match(startSrc, /scheduleReconnect\(8000\)/)
-    // Cloud logging extras removed: no beraLog, no sendMessage patch,
-    // no inbound fate logging, no socket diagnostics
-    assert.doesNotMatch(startSrc, /beraLog|\[INBOUND\]|accountSyncCounter|receivedPendingNotifications/)
-    assert.doesNotMatch(startSrc, /conn\.sendMessage = async/)
-    // Minimal cloud hooks kept
     assert.match(startSrc, /shouldProcessUpsertMessage/)
     assert.match(startSrc, /handleStatusMessage/)
     assert.match(startSrc, /startScheduledPromoLoop/)
-    assert.match(startSrc, /BERA_SESSION_DIR/)
-})
-
-test('connection copied exactly from bera-ai: no cloud socket extras', () => {
-    assert.doesNotMatch(startSrc, /installServerSyncGuard|createAppStateKeyRecovery/)
-    assert.doesNotMatch(startSrc, /getMessage:/)
-    assert.doesNotMatch(startSrc, /ensureHeartbeatTimer|socket probe|ev\.flush\(\)/)
-    assert.match(startSrc, /pino\(\{ level: 'silent' \}\)/)
-    assert.match(startSrc, /browser: \['Ubuntu', 'Chrome', '22\.0\.0'\]/)
-    assert.match(startSrc, /markOnlineOnConnect: true/)
+    assert.match(startSrc, /startReminderLoop\(conn\)/)
+    assert.match(startSrc, /startBioLoop\(conn\)/)
+    // Bad MAC stays visible: noise filter must not hide decrypt failures
+    assert.doesNotMatch(startSrc, /'Failed to decrypt message with any known session',/)
+    assert.doesNotMatch(startSrc, /beraLog|\[INBOUND\]|accountSyncCounter/)
+    assert.doesNotMatch(startSrc, /conn\.sendMessage = async/)
 })

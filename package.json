@@ -13,7 +13,7 @@
   "dependencies": {
     "@hapi/boom": "^10.0.0",
     "@octokit/rest": "^20.1.2",
-    "@lordeagle21/baileys": "5.0.1",
+    "@lordeagle21/baileys": "4.0.2",
     "adm-zip": "^0.5.17",
     "archiver": "^7.0.1",
     "axios": "^1.6.0",
@@ -34,6 +34,7 @@
     "jsonrepair": "^3.15.0",
     "jsonwebtoken": "^9.0.3",
     "jsqr": "^1.4.0",
+    "libsignal": "6.0.0",
     "lowdb": "1.0.0",
     "mathjs": "^13.2.3",
     "moment-timezone": "^0.5.34",
@@ -60,6 +61,7 @@
     "canvas": "^3.2.3"
   },
   "overrides": {
-    "sharp": "$sharp"
+    "sharp": "$sharp",
+    "libsignal": "6.0.0"
   }
 }
