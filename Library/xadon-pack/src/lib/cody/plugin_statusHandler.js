@@ -5,7 +5,7 @@
 const chalk      = require('chalk');
 const fs         = require('fs');
 const path       = require('path');
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+const { downloadContentFromMessage } = require('@lordeagle21/baileys');
 const { getVar }  = require('./configManager');
 
 const seen = new Set();

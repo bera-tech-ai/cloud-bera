@@ -10,7 +10,7 @@
 //   2. Otherwise → explicit unavailable message (no verified Xcasper STT
 //      endpoint exists), with what to configure. Never an estimated transcript.
 
-const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+const { downloadMediaMessage } = require('@lordeagle21/baileys');
 
 const TRANSCRIPTION_UNAVAILABLE =
     'Voice transcription is currently unavailable: no verified speech-to-text endpoint is configured. ' +

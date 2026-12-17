@@ -1,5 +1,5 @@
 'use strict';
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+const { downloadContentFromMessage } = require('@lordeagle21/baileys');
 
 module.exports = {
     commands:    ['tojpeg', 'toimg', 'stickertoimg', 'unwebp'],

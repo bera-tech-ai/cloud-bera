@@ -7,7 +7,7 @@
 // and §15 itself says every feature must be checked against the actual
 // installed Baileys version before implementation.
 //
-// Checked against the installed runtime (@whiskeysockets/baileys 7.0.0-rc14,
+// Checked against the installed runtime (@lordeagle21/baileys 7.0.0-rc14,
 // the version npm resolves for this repo):
 //   Available on the socket:
 //     newsletterMetadata, newsletterFollow, newsletterUnfollow,

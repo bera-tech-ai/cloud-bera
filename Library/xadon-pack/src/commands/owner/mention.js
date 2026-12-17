@@ -166,7 +166,7 @@ async function downloadQuotedSticker(m) {
   } catch (e) { errs.push(String(e.message || e)); }
   // 2 · Baileys direct on the quoted raw holder
   try {
-    const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+    const { downloadMediaMessage } = require('@lordeagle21/baileys');
     const qRaw = m?.quoted?.raw;
     if (qRaw?.message) {
       const buf = await downloadMediaMessage(qRaw, 'buffer', {});
@@ -175,7 +175,7 @@ async function downloadQuotedSticker(m) {
   } catch (e) { errs.push(String(e.message || e)); }
   // 3 · Baileys direct on the parent raw (quotedMessage inside contextInfo)
   try {
-    const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+    const { downloadMediaMessage } = require('@lordeagle21/baileys');
     if (m?.raw?.message) {
       const msg = m.raw.message;
       const key = Object.keys(msg)[0] || '';

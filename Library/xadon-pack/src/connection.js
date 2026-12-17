@@ -16,7 +16,7 @@ const {
   fetchLatestBaileysVersion,
   DisconnectReason,
   Browsers,
-} = require('@whiskeysockets/baileys');
+} = require('@lordeagle21/baileys');
 
 const config = require('../config');
 const premium = require('./lib/premium');

@@ -9,7 +9,7 @@ silent.
 
 ## What was verified
 
-Checked against the installed runtime, `@whiskeysockets/baileys 7.0.0-rc14`
+Checked against the installed runtime, `@lordeagle21/baileys 7.0.0-rc14`
 (the version the repo's `package-lock.json` resolves; `package.json` still
 says `^7.0.0-rc13` — see the PR notes). The socket exposes these newsletter
 (channel) methods (`lib/Socket/newsletter.js`):

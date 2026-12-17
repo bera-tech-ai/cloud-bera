@@ -11,7 +11,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const downloads = []
-const baileysPath = require.resolve('@whiskeysockets/baileys', { paths: [path.join(__dirname, '..', 'Library', 'actions')] })
+const baileysPath = require.resolve('@lordeagle21/baileys', { paths: [path.join(__dirname, '..', 'Library', 'actions')] })
 require.cache[baileysPath] = {
     id: baileysPath, filename: baileysPath, loaded: true,
     exports: {

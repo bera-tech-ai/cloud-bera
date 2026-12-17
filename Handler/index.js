@@ -439,7 +439,7 @@ const checkAntiViewOnce = async (conn, m) => {
         const mediaType = imageMsg ? 'image' : videoMsg ? 'video' : 'audio'
         let buf = null
         try {
-            const { downloadContentFromMessage } = require('@whiskeysockets/baileys')
+            const { downloadContentFromMessage } = require('@lordeagle21/baileys')
             const stream = await downloadContentFromMessage(mediaMsg, mediaType)
             const chunks = []
             for await (const chunk of stream) chunks.push(chunk)
@@ -679,14 +679,41 @@ const debouncedDbWrite = () => {
     }, 2000)
 }
 
+const toMsgTs = (v) => {
+    if (typeof v === 'number' && Number.isFinite(v)) return v
+    if (typeof v === 'string' && v.trim() !== '') { const n = Number(v); return Number.isFinite(n) ? n : 0 }
+    if (v && typeof v.toNumber === 'function') { const n = v.toNumber(); return Number.isFinite(n) ? n : 0 }
+    if (v && typeof v.toString === 'function') { const n = Number(v.toString()); return Number.isFinite(n) ? n : 0 }
+    return 0
+}
+
+const isOwnAccountMessage = (conn, m) => {
+    // fromMe means the message was sent by this connected WhatsApp account.
+    // In self-bot mode that is always the owner.
+    if (m?.fromMe) return true
+    const own = [conn?.user?.id, conn?.user?.lid, conn?.user?.jid]
+        .filter(Boolean)
+        .map(v => String(v).replace(/:[0-9]+@/, '@').split('@')[0])
+    const candidates = [m?.sender, m?.senderAlt, m?.key?.participant, m?.key?.remoteJid]
+        .filter(Boolean)
+        .map(v => String(v).replace(/:[0-9]+@/, '@').split('@')[0])
+    return own.length > 0 && candidates.some(v => own.includes(v))
+}
+
+const debugInbound = (m, prefix) => {
+    if (process.env.BERA_DEBUG_INBOUND !== '1') return
+    console.log(`[INBOUND] ${prefix} fromMe=${!!m.fromMe} jid=${String(m.chat || '').split('@')[1] || '?'} mtype=${m.mtype || '?'} age=${m.messageTimestamp ? Math.round(Date.now() / 1000 - toMsgTs(m.messageTimestamp)) : -1}s text=${JSON.stringify(String(m.text || '').slice(0, 40))}`)
+}
+
 const handleMessage = async (conn, rawMsg) => {
     try {
         const m = smsg(conn, rawMsg)
         if (!m || !m.message) return
+        debugInbound(m, 'handler')
 
         // ── DROP OLD / DUPLICATE MESSAGES ─────────────────────────────────────
         // Skip any message that arrived before the bot connected (replayed history)
-        const msgTime = m.messageTimestamp || rawMsg.messageTimestamp || 0
+        const msgTime = toMsgTs(m.messageTimestamp || rawMsg.messageTimestamp || 0)
         const readyAt = global.botReadyAt || 0
         // 180s grace: Baileys buffers events during initial app-state /
         // history sync and flushes them late, so a message sent just
@@ -702,7 +729,7 @@ const handleMessage = async (conn, rawMsg) => {
             // duplicate-id check below still prevents double execution.
             const _t = String(m.text || '').trim()
             const _triggerLike = /^[.!#\/]/.test(_t) || /^(bera|agent)\b/i.test(_t)
-            const _ageS = Math.floor(Date.now() / 1000) - Number(msgTime)
+            const _ageS = Math.floor(Date.now() / 1000) - msgTime
             if (!(m.fromMe && _triggerLike && _ageS <= 30 * 60)) {
                 console.log(`[HANDLER] dropped reason=pre-ready fromMe=${!!m.fromMe} age=${_ageS}s text=${JSON.stringify(_t.slice(0, 40))}`)
                 return
@@ -981,6 +1008,7 @@ const handleMessage = async (conn, rawMsg) => {
                 const ownNumber = String(conn.user?.id || '').split('@')[0].split(':')[0]
                 const chatNumber = String(m.chat || '').split('@')[0].split(':')[0]
                 const isSelfChat = !m.isGroup && !!ownNumber && chatNumber === ownNumber
+                const isOwnerVoice = voiceAuth.isOwner || isOwnAccountMessage(conn, m)
                 // ChatBera-active group (same activation test the ChatBera
                 // branch below uses): members' voice notes are transcribed
                 // so ChatBera can answer them — and, per its voice-reply
@@ -990,7 +1018,7 @@ const handleMessage = async (conn, rawMsg) => {
                     && _cbPrefs.groupEnabled === true
                     && !!(getToggle(global.db?.data || {}, 'chatbera') || _cbPrefs.enabled?.[m.chat]
                         || (m.key?.remoteJidAlt ? _cbPrefs.enabled?.[m.key.remoteJidAlt] : undefined))
-                const heard = await applyVoiceTranscript(m, conn, { isOwner: voiceAuth.isOwner, isSelfChat, groupChatBeraActive })
+                const heard = await applyVoiceTranscript(m, conn, { isOwner: isOwnerVoice, isSelfChat, groupChatBeraActive })
                 if (heard.status === 'failed') {
                     console.error('[VOICE LISTEN] failed', heard.stage || '', heard.error || '')
                     await conn.sendMessage(m.chat, { text: "🎙️ Sorry, I couldn't hear that voice note — transcription failed. Please try again or type it." }, { quoted: m }).catch(() => {})
@@ -1044,10 +1072,14 @@ const handleMessage = async (conn, rawMsg) => {
         const sender = m.sender
         const chat = m.chat
 
-        const { authorized, isOwner } = isAuthorized({
+        let { authorized, isOwner } = isAuthorized({
             sender,
             alternates: [m.senderAlt, m.key?.participantAlt, m.key?.remoteJidAlt, m.msg?.contextInfo?.participantAlt].filter(Boolean)
         })
+        if (!isOwner && isOwnAccountMessage(conn, m)) {
+            authorized = true
+            isOwner = true
+        }
         const isSudo = !!(global.db?.data?.sudo || []).includes(sender)
 
         const existingUser = global.db?.data?.users?.[sender]

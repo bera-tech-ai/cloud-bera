@@ -123,7 +123,7 @@ function prefetch(sock, raw, m) {
     if (declared > MAX_FILE) return;
     Promise.resolve().then(async () => {
       try {
-        const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+        const { downloadMediaMessage } = require('@lordeagle21/baileys');
         const buf = await downloadMediaMessage(raw, 'buffer', {});
         if (!buf?.length) return;
         save(m.chat, m.id, buf, {

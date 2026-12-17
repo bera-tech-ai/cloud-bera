@@ -2,7 +2,7 @@
 
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { downloadContentFromMessage, downloadMediaMessage } = require('@whiskeysockets/baileys')
+const { downloadContentFromMessage, downloadMediaMessage } = require('@lordeagle21/baileys')
 
 // Optional view-once-only fork (xspacesocket), installed separately under
 // fork-deps/ so the bot's own dependency tree stays on official Baileys.

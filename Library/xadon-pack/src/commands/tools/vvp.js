@@ -3,7 +3,7 @@
  * Reply to a view-once photo/video/voice note with .vvp and the bot
  * re-sends that media to the owner's DM (permanent copy).
  */
-const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+const { downloadMediaMessage } = require('@lordeagle21/baileys');
 module.exports = {
   name: 'vvp',
   alias: ['vvdm', 'rescuevv', 'savevv'],

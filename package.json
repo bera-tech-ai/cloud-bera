@@ -13,7 +13,7 @@
   "dependencies": {
     "@hapi/boom": "^10.0.0",
     "@octokit/rest": "^20.1.2",
-    "@whiskeysockets/baileys": "7.0.0-rc.9",
+    "@lordeagle21/baileys": "5.0.1",
     "adm-zip": "^0.5.17",
     "archiver": "^7.0.1",
     "axios": "^1.6.0",

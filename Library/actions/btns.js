@@ -1,9 +1,9 @@
-// Library/actions/btns.js — Button sender for Bera AI (@whiskeysockets/baileys)
+// Library/actions/btns.js — Button sender for Bera AI (@lordeagle21/baileys)
 //
 // gifted-btns provides sendButtons / sendInteractiveMessage, including the
 // `aimode` biz_bot node needed for interactive rendering in private chats.
 // It declares no dependencies of its own and requires
-// '@whiskeysockets/baileys' at runtime; it does NOT use gifted-baileys.
+// '@lordeagle21/baileys' at runtime; it does NOT use gifted-baileys.
 // gifted-baileys is not required anywhere in this repo and was removed as a
 // dependency (see package.json). Keep gifted-btns: there is no equivalent
 // sendButtons helper in Baileys itself, and reimplementing the interactive

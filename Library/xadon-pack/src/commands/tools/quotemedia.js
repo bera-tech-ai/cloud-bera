@@ -16,7 +16,7 @@ module.exports = {
     // 2) nested media inside the raw payload
     try {
       const raw = rawstore.get(m.chat, m.quoted.id);
-      const B = require('@whiskeysockets/baileys');
+      const B = require('@lordeagle21/baileys');
       const inner = raw?.message; const type = B.getContentType(inner);
       const mediaMsg = inner?.[type];
       const kind = { imageMessage: 'image', videoMessage: 'video', audioMessage: 'audio', documentMessage: 'document', stickerMessage: 'sticker' }[type];

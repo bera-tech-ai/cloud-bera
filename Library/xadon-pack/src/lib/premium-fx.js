@@ -17,7 +17,7 @@ const botName = () => { try { return require('./botstate').botName(); } catch { 
 const META_JID = '867051314767696@bot'; // Meta AI renderer JID (rich-message styling trick)
 
 function baileys() {
-  try { return require('@whiskeysockets/baileys'); } catch { throw new Error('Baileys runtime unavailable'); }
+  try { return require('@lordeagle21/baileys'); } catch { throw new Error('Baileys runtime unavailable'); }
 }
 const need = (cond, what) => { if (!cond) throw new Error(`needs ${what}`); };
 

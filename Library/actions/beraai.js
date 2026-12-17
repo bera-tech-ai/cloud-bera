@@ -667,7 +667,7 @@ const preDispatch = async (text, m, conn) => {
         : null
     if (imageQuestion && (quotedImage || ownImage || recentImage)) {
         try {
-            const { downloadMediaMessage } = require('@whiskeysockets/baileys')
+            const { downloadMediaMessage } = require('@lordeagle21/baileys')
             const target = quotedImage ? m.quoted : ownImage ? m : recentImage
             const buf = (target?.key && target?.message)
                 ? await downloadMediaMessage({ key: target.key, message: target.message }, 'buffer', {}).catch(() => null)

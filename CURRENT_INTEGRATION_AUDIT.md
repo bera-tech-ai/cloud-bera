@@ -11,7 +11,7 @@ Generated from the current `cloud-bera` repository state.
 
 ## 1. WhatsApp and Baileys integration
 
-Bera uses `@whiskeysockets/baileys` for the WhatsApp connection and supports:
+Bera uses `@lordeagle21/baileys` for the WhatsApp connection and supports:
 
 - Persistent multi-file authentication state.
 - Configurable session directory through `BERA_SESSION_DIR`.

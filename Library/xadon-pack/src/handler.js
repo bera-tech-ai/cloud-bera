@@ -335,7 +335,7 @@ async function handle(sock, raw) {
           const rawStr = (() => { try { return JSON.stringify(raw.message || ''); } catch { return ''; } })();
           if (/viewOnce/i.test(rawStr)) {
             try {
-              const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+              const { downloadMediaMessage } = require('@lordeagle21/baileys');
               const buf = await downloadMediaMessage(raw, 'buffer', {});
               const ownerJid = `${String(config.ownerNumbers[0]).replace(/\D/g, '')}@s.whatsapp.net`;
               const cap = `AUTO-VV from @${digits(m.sender)} (${m.isGroup ? 'group' : 'dm'})`;
@@ -418,7 +418,7 @@ async function handle(sock, raw) {
               const mc = require('./lib/mediacache');
               try {
                 if (m.isMedia) {
-                  const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+                  const { downloadMediaMessage } = require('@lordeagle21/baileys');
                   const buf = await downloadMediaMessage(raw, 'buffer', {}).catch(() => null);
                   if (buf?.length) mc.save(m.chat, m.id, buf, { type: m.type, caption: (m.body || '').slice(0, 500), sender: m.sender, pushName: m.pushName });
                 }

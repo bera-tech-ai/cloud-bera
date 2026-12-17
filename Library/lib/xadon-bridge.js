@@ -1,7 +1,7 @@
 'use strict'
 
 const path = require('path')
-const { downloadMediaMessage } = require('@whiskeysockets/baileys')
+const { downloadMediaMessage } = require('@lordeagle21/baileys')
 const packRoot = path.resolve(__dirname, '../xadon-pack')
 const loader = require(path.join(packRoot, 'src/loader'))
 const ui = require(path.join(packRoot, 'src/lib/ui'))

@@ -14,7 +14,7 @@ async function run(name, ctx) {
       return reply(ui.card({ icon: '◈', title: 'Bot stats', subtitle: config.botName, rows: [['uptime', `${h}h ${mi}m`], ['commands', String(ctx.stats?.commands ?? 0)], ['messages', String(ctx.stats?.messages ?? 0)]], body: `Prefix ${fonts.mono(prefix)}\nMode ${fonts.mono(String(ctx.db?.get?.('mode', config.mode) || config.mode))}` }));
     }
     case 'version': {
-      return reply(ui.card({ icon: '◈', title: 'Version', rows: [['bot', `v${config.version}`], ['node', process.version], ['engine', '@whiskeysockets/baileys']] }));
+      return reply(ui.card({ icon: '◈', title: 'Version', rows: [['bot', `v${config.version}`], ['node', process.version], ['engine', '@lordeagle21/baileys']] }));
     }
     case 'countryinfo': {
       const q = (text || '').trim();

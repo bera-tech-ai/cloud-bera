@@ -1,7 +1,7 @@
 'use strict';
 const fs   = require('fs');
 const path = require('path');
-const { jidNormalizedUser } = require('@whiskeysockets/baileys');
+const { jidNormalizedUser } = require('@lordeagle21/baileys');
 
 const SUDO_FILE = path.join(__dirname, '../Database/sudo.json');
 function loadSudo() {

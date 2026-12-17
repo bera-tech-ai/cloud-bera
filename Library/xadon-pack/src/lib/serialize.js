@@ -6,7 +6,7 @@
  *   m.type      imageMessage ...   m.quoted    replied message (or null)
  *   await m.download()            await m.quoted.download()
  */
-const { getContentType, jidNormalizedUser, downloadMediaMessage, normalizeMessageContent } = require('@whiskeysockets/baileys');
+const { getContentType, jidNormalizedUser, downloadMediaMessage, normalizeMessageContent } = require('@lordeagle21/baileys');
 
 const MEDIA = ['imageMessage', 'videoMessage', 'audioMessage', 'stickerMessage', 'documentMessage'];
 

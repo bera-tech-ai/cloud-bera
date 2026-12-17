@@ -126,7 +126,7 @@ async function sendColor(sock, chat, text, { quoted, mentions } = {}) {
 // ── V8 · HTML format: WA-in-WA HTML view (FOA primitive) ──
 async function sendHtml(sock, chat, text, { quoted } = {}) {
   let generateWAMessageFromContent;
-  try { ({ generateWAMessageFromContent } = require('@whiskeysockets/baileys')); } catch { throw new Error('baileys html'); }
+  try { ({ generateWAMessageFromContent } = require('@lordeagle21/baileys')); } catch { throw new Error('baileys html'); }
   const bn = liveName();
   const html = `<div style="background:#0b141a;color:#e9edef;padding:14px;border-radius:12px;font-family:sans-serif"><div style="font-size:15px;font-weight:700;margin-bottom:6px">${escHtml(bn)}</div><div style="font-size:13px;line-height:1.5;white-space:pre-wrap">${escHtml(String(text).slice(0, 2000))}</div></div>`.trim();
   const payload = {

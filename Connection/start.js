@@ -14,10 +14,10 @@ const {
     makeWASocket,
     useMultiFileAuthState,
     DisconnectReason,
-    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     makeCacheableSignalKeyStore,
     jidNormalizedUser
-} = require('@whiskeysockets/baileys')
+} = require('@lordeagle21/baileys')
 const { Boom } = require('@hapi/boom')
 const pino = require('pino')
 const fs = require('fs')
@@ -140,7 +140,7 @@ const printBanner = () => {
   ██║ ╚████║██║╚██████╗██║  ██╗
   ╚═╝  ╚═══╝╚═╝ ╚═════╝╚═╝  ╚═╝
     `))
-    console.log(chalk.green(`  🤖 ${config.botName} Bot | @whiskeysockets/baileys`))
+    console.log(chalk.green(`  🤖 ${config.botName} Bot | @lordeagle21/baileys`))
     console.log(chalk.gray(`  Prefix: ${config.prefix} | Owner: ${config.owner}`))
     console.log(chalk.gray(`  AI Endpoint: ${config.nickApiEndpoint}`))
     console.log('')
@@ -196,7 +196,7 @@ const applyBotImage = async (conn, botJid) => {
             console.log(chalk.yellow(`[BOT] BOT_IMAGE not found: ${src}`))
             return
         }
-        // @whiskeysockets/baileys uses updateProfilePicture(jid, { url }) or (jid, buffer)
+        // @lordeagle21/baileys uses updateProfilePicture(jid, { url }) or (jid, buffer)
         if (typeof conn.updateProfilePicture === 'function') {
             await conn.updateProfilePicture(botJid, buffer)
         } else if (typeof conn.pp === 'function') {
@@ -296,7 +296,7 @@ const startBot = async () => {
     } catch (error) { console.error('[DB] Could not restore pending confirmations:', error.message) }
 
     const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR)
-    const { version } = await fetchLatestBaileysVersion()
+    const { version } = await fetchLatestWaWebVersion()
 
     console.log(chalk.yellow(`[BOT] Using WA version ${version.join('.')}`))
 
@@ -341,6 +341,10 @@ const startBot = async () => {
         defaultQueryTimeoutMs: 30000,
         retryRequestDelayMs: 250,
         maxMsgRetryCount: 3,
+        // LordEagle Baileys auto-reconnects by default; disable it so our own
+        // single-socket reconnect/watchdog path remains the only controller.
+        autoReconnect: false,
+        maxReconnectAttempts: 0,
     })
 
     // Track for proper teardown — MUST be set before any listeners are added

@@ -14,7 +14,7 @@ module.exports = {
       `${fonts.italic(`${greet[0].toUpperCase()}${greet.slice(1)}, ${m.pushName}.`)}`,
       `${fonts.smallCaps('all systems are running smoothly')}`,
       '',
-      `  ⊹ ${fonts.smallCaps('engine')}   ${fonts.mono('@whiskeysockets/baileys')}`,
+      `  ⊹ ${fonts.smallCaps('engine')}   ${fonts.mono('@lordeagle21/baileys')}`,
       `  ⊹ ${fonts.smallCaps('uptime')}   ${fonts.mono(ui.duration(process.uptime() * 1000))}`,
       `  ⊹ ${fonts.smallCaps('owner')}    ${fonts.mono(config.ownerName)}`,
       `  ⊹ ${fonts.smallCaps('node')}     ${fonts.mono(process.version)}`,

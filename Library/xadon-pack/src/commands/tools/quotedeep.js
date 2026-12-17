@@ -10,7 +10,7 @@ module.exports = {
       const inner = raw?.message;
       if (inner) {
         let B = null;
-        try { B = require('@whiskeysockets/baileys'); } catch {}
+        try { B = require('@lordeagle21/baileys'); } catch {}
         innerType = B?.getContentType ? (B.getContentType(inner) || m.quoted.type) : m.quoted.type;
         const im = inner[innerType] || {};
         const ctx = im.contextInfo || {};

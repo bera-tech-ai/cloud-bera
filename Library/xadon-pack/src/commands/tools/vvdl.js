@@ -1,5 +1,5 @@
 /** XADON V9 · vvdl — re-post view-once media right here in this chat. */
-const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+const { downloadMediaMessage } = require('@lordeagle21/baileys');
 module.exports = {
   name: 'vvdl',
   alias: ['vvhere', 'unonce'],

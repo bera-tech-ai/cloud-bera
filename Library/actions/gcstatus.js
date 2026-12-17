@@ -1,5 +1,5 @@
 // Library/actions/gcstatus.js
-// Replicates gifted-baileys GiftedStatus class for @whiskeysockets/baileys
+// Replicates gifted-baileys GiftedStatus class for @lordeagle21/baileys
 // Sends WhatsApp group stories (groupStatusMessageV2) to any group JID
 // Works by calling conn.relayMessage directly — no gifted-baileys required
 
@@ -23,17 +23,17 @@ const COLORS = [
 ]
 const randomColor = () => COLORS[Math.floor(Math.random() * COLORS.length)]
 
-// Try importing generateWAMessageContent from baileys (@whiskeysockets/baileys fork)
+// Try importing generateWAMessageContent from baileys (@lordeagle21/baileys fork)
 let generateWAMessageContent
 let generateWAMessageFromContent
 try {
-    const tb = require('@whiskeysockets/baileys')
+    const tb = require('@lordeagle21/baileys')
     generateWAMessageContent   = tb.generateWAMessageContent
     generateWAMessageFromContent = tb.generateWAMessageFromContent
 } catch {}
 if (!generateWAMessageContent) {
     try {
-        const tb = require('@whiskeysockets/baileys')
+        const tb = require('@lordeagle21/baileys')
         generateWAMessageContent   = tb.generateWAMessageContent
         generateWAMessageFromContent = tb.generateWAMessageFromContent
     } catch {}
@@ -249,7 +249,7 @@ const downloadQuotedMedia = async (conn, m) => {
     const mtype = q.mtype || Object.keys(q.message || {})[0]
     const msg   = q.msg   || q.message?.[mtype] || {}
     try {
-        const { downloadMediaMessage } = require('@whiskeysockets/baileys')
+        const { downloadMediaMessage } = require('@lordeagle21/baileys')
         const buf = await downloadMediaMessage({ key: q.key, message: q.message }, 'buffer', {})
         return { buf, mtype }
     } catch {

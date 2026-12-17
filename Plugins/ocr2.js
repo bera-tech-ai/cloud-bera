@@ -8,7 +8,7 @@
 // failure, no text, engine error) are reported honestly instead of a
 // blanket "disabled" message.
 
-const { downloadMediaMessage } = require('@whiskeysockets/baileys')
+const { downloadMediaMessage } = require('@lordeagle21/baileys')
 
 module.exports = {
     commands: ['ocr', 'readtext'],

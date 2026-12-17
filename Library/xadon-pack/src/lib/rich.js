@@ -1,8 +1,8 @@
 /**
  * XADON V3 · RICH MESSAGING KIT
- * Meta-AI style rich messaging built on @whiskeysockets/baileys primitives.
+ * Meta-AI style rich messaging built on @lordeagle21/baileys primitives.
  *
- * Baileys functions used (all supported by @whiskeysockets/baileys):
+ * Baileys functions used (all supported by @lordeagle21/baileys):
  *  - sock.sendMessage(jid, content, options)          → text, image, audio, video, sticker, poll, nativeFlow buttons
  *  - sock.relayMessage(jid, message, {messageId})     → raw relay for HTML primitive
  *  - generateWAMessageFromContent(jid, content, opts) → builds the HTML envelope
@@ -18,7 +18,7 @@ const MARKS = ['亗', '֎', '♛', '☬', '✪', '⚉'];
 const pickMark = () => MARKS[Math.floor(Math.random() * MARKS.length)];
 
 let _baileys = null;
-try { _baileys = require('@whiskeysockets/baileys'); } catch { _baileys = null; }
+try { _baileys = require('@lordeagle21/baileys'); } catch { _baileys = null; }
 
 /** Xadon-styled quote line: _*亗 text*_ (WhatsApp italic+bold safe, no emoji). */
 function xadon(text = '') {
