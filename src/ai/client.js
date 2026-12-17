@@ -149,7 +149,7 @@ function stripMultimodal(messages) {
 }
 
 /** Providers known to support vision / multimodal natively. */
-const VISION_PROVIDERS = new Set(['agnes', 'agnes-claude', 'openai', 'anthropic', 'agentrouter', 'grok', 'gemini', 'groq', 'stability']);
+const VISION_PROVIDERS = new Set(['agnes', 'agnes-claude', 'openai', 'anthropic', 'agentrouter', 'grok', 'gemini', 'groq', 'stability', 'casper']);
 
 /** True when an assistant message has no usable text and no tool calls. */
 function isEmptyAssistantMessage(msg) {
@@ -291,6 +291,7 @@ function providerHasKey(name) {
   if (!p) return false;
   if (p.local) return true;
   if (p.style === 'qwen-free') return true;
+  if (p.style === 'casper' || p.free) return true; // Casper/Xcasper needs no API key
   return Array.isArray(p.apiKeys) && p.apiKeys.some((k) => k && String(k).trim());
 }
 
@@ -300,7 +301,7 @@ function providersWithKeys() {
   const preferred = [
     config.ai.defaultProvider || 'groq',
     ...chain,
-    'groq', 'agnes', 'agnes-claude',
+    'groq', 'gemini', 'agnes', 'agnes-claude', 'casper',
   ];
   const seen = new Set();
   const ordered = [];
@@ -322,7 +323,7 @@ function codingProvidersWithKeys() {
   const preferred = [
     config.ai.codingProvider,
     ...chain,
-    'apmix', 'agentrouter', 'nvidia', 'groq', 'gemini', 'agnes-claude', 'agnes',
+    'apmix', 'agentrouter', 'nvidia', 'groq', 'gemini', 'agnes-claude', 'agnes', 'casper',
   ];
   const ban = new Set(['openai', 'anthropic', 'grok', 'xai', 'gpt', 'stability']);
   const seen = new Set();
@@ -394,6 +395,8 @@ const PROVIDER_ALIASES = {
   'grok-2': 'agnes',
   'grok-2-latest': 'agnes',
   stability: 'stability',
+  casper: 'casper',
+  xcasper: 'casper',
   gemini: 'gemini',
   google: 'gemini',
   'gemini-2': 'gemini',
@@ -442,8 +445,8 @@ function setActiveProvider(input) {
     ok: true,
     provider: name,
     model: provider.model,
-    hasKey: !!(provider.apiKeys && provider.apiKeys.length),
-    warning: !(provider.apiKeys && provider.apiKeys.length)
+    hasKey: providerHasKey(name),
+    warning: !providerHasKey(name)
       ? `No API key is configured for ${name}. Set the provider's API key before sending AI requests.`
       : undefined,
   };
@@ -483,7 +486,7 @@ function listProviders() {
     label: p.label,
     model: p.model,
     // gpt/ollama are usable without a real vendor key
-    hasKey: !!(p.apiKeys && p.apiKeys.length) || !!p.local || name === 'gpt',
+    hasKey: providerHasKey(name) || name === 'gpt',
     local: !!p.local || name === 'gpt',
   }));
 }
@@ -677,6 +680,102 @@ class AIClient {
     return message;
   }
 
+  /** Casper (Xcasper) free fallback — no API key, text-only, no tool calls.
+   *  Tries the known Xcasper AI endpoints in order and extracts nested reply
+   *  text (data.reply.reply, character-indexed objects, etc.). Returns the
+   *  same { role:'assistant', content } shape as other providers, so the
+   *  agent loop simply ends the turn with a text reply. */
+  async _casperCompletion(provider, model, messages, signal) {
+    const base = String(provider.baseUrl || 'https://apiz.xcasper.space').replace(/\/$/, '');
+    const timeout = Math.min(Math.max(Number(process.env.XCASPER_TIMEOUT_MS || 30000), 5000), 60000);
+    const headers = { 'User-Agent': 'BeraAI/XcasperClient/1.0', Accept: 'application/json' };
+
+    const textFrom = (data, depth = 0) => {
+      if (depth > 6 || data == null) return '';
+      if (typeof data === 'string') return data.trim();
+      if (Array.isArray(data)) {
+        for (const v of data) { const t = textFrom(v, depth + 1); if (t) return t; }
+        return '';
+      }
+      if (typeof data !== 'object') return '';
+      const fields = ['reply', 'result', 'response', 'answer', 'text', 'content', 'message', 'output', 'generated_text', 'completion', 'choices', 'candidates', 'data'];
+      for (const k of fields) {
+        if (!(k in data)) continue;
+        const v = data[k];
+        if (typeof v === 'string' && v.trim().length > 1) return v.trim();
+        if (v && typeof v === 'object') { const t = textFrom(v, depth + 1); if (t) return t; }
+      }
+      const keys = Object.keys(data);
+      if (keys.length && keys.every((k) => /^\d+$/.test(k) && typeof data[k] === 'string')) {
+        return keys.sort((a, b) => Number(a) - Number(b)).map((k) => data[k]).join('').trim();
+      }
+      return '';
+    };
+
+    const asText = (c) => {
+      if (c == null) return '';
+      if (typeof c === 'string') return c;
+      if (Array.isArray(c)) {
+        return c.map((b) => (typeof b === 'string' ? b : b?.text || '')).filter(Boolean).join('\n');
+      }
+      return String(c);
+    };
+
+    // Vision: Xcasper has a vision endpoint taking an image URL.
+    let imageUrl = '';
+    for (const m of messages || []) {
+      if (!Array.isArray(m?.content)) continue;
+      for (const b of m.content) {
+        const u = b?.image_url?.url || b?.imageUrl || (b?.type === 'image_url' ? b?.url : '');
+        if (u && /^https?:\/\//.test(u)) imageUrl = u;
+      }
+    }
+    const lastUserText = [...(messages || [])].reverse().find((m) => m.role === 'user');
+    if (imageUrl) {
+      try {
+        const { data } = await axios.post(`${base}/api/ai/vision`,
+          { imageUrl, question: asText(lastUserText?.content) || 'Describe this image in detail.' },
+          { timeout: Math.max(timeout, 35000), headers: { ...headers, 'Content-Type': 'application/json' }, signal });
+        const text = textFrom(data);
+        if (text) return { role: 'assistant', content: text };
+      } catch (e) {
+        if (e?.name === 'CanceledError' || signal?.aborted) throw e;
+        logger.warn({ err: e.response?.status || e.message }, 'casper vision failed — falling back to text endpoints');
+      }
+    }
+
+    const prompt = (messages || [])
+      .filter((m) => m && m.role !== 'tool')
+      .map((m) => `${m.role === 'system' ? 'System' : m.role === 'assistant' ? 'Assistant' : 'User'}: ${asText(m.content)}`)
+      .filter((line) => line.split(': ').slice(1).join(': ').trim())
+      .join('\n\n')
+      .slice(-14000);
+    if (!prompt.trim()) throw emptyResponseError(provider.name, model, 'casper empty prompt');
+
+    const endpoints = [
+      { name: 'deepseek', path: '/api/ai/deepseek', params: { query: prompt, model: 'v4-flash' } },
+      { name: 'publicai', path: '/api/ai/publicai-chat', params: { message: prompt } },
+      { name: 'gemini', path: '/api/ai/gemini', params: { query: prompt } },
+      { name: 'keithai', path: '/api/ai/keithai', params: { prompt } },
+    ];
+    const errors = [];
+    for (const ep of endpoints) {
+      try {
+        const { data } = await axios.get(`${base}${ep.path}`, { params: ep.params, timeout, headers, signal });
+        const text = textFrom(data);
+        if (text) {
+          logger.info({ provider: 'casper', endpoint: ep.name }, 'casper fallback reply');
+          return { role: 'assistant', content: text };
+        }
+        errors.push(`${ep.name}: empty response`);
+      } catch (e) {
+        if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED' || signal?.aborted) throw e;
+        errors.push(`${ep.name}: ${e.response?.status || e.code || e.message}`);
+      }
+    }
+    throw emptyResponseError(provider.name, model, `casper unavailable (${errors.join('; ')})`);
+  }
+
   async _completionWithModel(provider, model, messages, tools, key, signal) {
     if (provider.style === 'qwen-free') {
       throw new Error('Qwen provider has been permanently removed. Use Agnes (default) or another configured provider.');
@@ -701,6 +800,10 @@ class AIClient {
         throw emptyResponseError(provider.name, model, 'gpt-android blank');
       }
       return { role: 'assistant', content: msg.content };
+    }
+    if (provider.style === 'casper') {
+      // Text-only free fallback; tools are ignored, reply ends the turn.
+      return this._casperCompletion(provider, model, messages, signal);
     }
     if (provider.style === 'anthropic' || provider.style === 'agentrouter') {
       return this._anthropicCompletion(provider, model, messages, tools, key, signal);
