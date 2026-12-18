@@ -38,6 +38,7 @@ const { starboard } = require('./features').optionalFeatures;
 const autoPresence = require('./features').autoPresence;
 const beraScheduler = require('./bera/scheduler');
 const chatbera = require('./bera/chatbera');
+const autoreply = require('./features').autoreply;
 
 function hasTextContent(message) {
   let content = message;
@@ -304,18 +305,41 @@ async function main() {
           }
           // ChatBera: per-chat persona replies (group voice replies to anyone when enabled)
           try {
-            const cbText = msg.message?.conversation || msg.message?.extendedTextMessage?.text || '';
+            let cbMsg = msg.message;
+            for (let i = 0; cbMsg && i < 6; i++) {
+              const next = cbMsg.ephemeralMessage?.message || cbMsg.viewOnceMessage?.message || cbMsg.viewOnceMessageV2?.message || cbMsg.documentWithCaptionMessage?.message || cbMsg.editedMessage?.message;
+              if (!next || next === cbMsg) break;
+              cbMsg = next;
+            }
+            let cbText = cbMsg?.conversation || cbMsg?.extendedTextMessage?.text || '';
+            const cbVoiceNote = !!(cbMsg?.audioMessage || cbMsg?.ptvMessage);
+            // Quoted reply to another user: carry quoted context so the
+            // reply makes sense (router does the same for agent calls).
+            const cbQuoted = cbMsg?.extendedTextMessage?.contextInfo?.quotedMessage;
+            const cbQuotedText = String(cbQuoted?.conversation || cbQuoted?.extendedTextMessage?.text || cbQuoted?.imageMessage?.caption || cbQuoted?.videoMessage?.caption || '').trim();
             const cbGroup = remoteJid.endsWith('@g.us');
             const agentClaimed = /^\s*(bera|agent)\b/i.test(cbText) || cbText.trim().startsWith('.');
-            if (cbText && chatbera.shouldReply({ chatId: remoteJid, isGroup: cbGroup, fromMe: !!msg.key?.fromMe, agentClaimed })) {
+            // ChatBera on for this chat: normal messages (no prefix) go to
+            // ChatBera, including the owner's own typed messages. Bot output
+            // is tracked and never re-triggers a reply (loop guard).
+            const isBotMessage = !!msg.key?.fromMe && autoreply.isBotMessage(msg);
+            if ((cbText || cbVoiceNote) && chatbera.shouldReply({ chatId: remoteJid, isGroup: cbGroup, fromMe: !!msg.key?.fromMe, agentClaimed, allowOwn: true, isBotMessage })) {
               const sender = msg.key?.participant || remoteJid;
-              const result = await aiClient.runAgent({ system: chatbera.PERSONA, history: [], userText: cbText, toolCtx: { sock, chatId: remoteJid, senderJid: sender, isGroup: cbGroup } });
+              if (!cbText && cbVoiceNote) {
+                // Incoming voice note in a ChatBera chat: transcribe, then answer.
+                try {
+                  const { downloadMediaMessage } = require('@lordeagle21/baileys');
+                  const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
+                  const transcript = await require('./features').tts.transcribe(buf, cbMsg.audioMessage?.mimetype || 'audio/ogg');
+                  cbText = String(transcript || '').trim() || '[User sent a voice note but transcription failed. Ask them briefly to type it, or reply helpfully.]';
+                } catch (e) { logger.warn({ err: e.message }, 'chatbera voice note transcribe failed'); cbText = '[User sent a voice note but transcription failed. Ask them briefly to type it, or reply helpfully.]'; }
+              }
+              const result = await aiClient.runAgent({ system: chatbera.PERSONA, history: [], userText: cbQuotedText ? `[Current message]\n${cbText}\n\n[Quoted message for context only]\n${cbQuotedText}` : cbText, toolCtx: { sock, chatId: remoteJid, senderJid: sender, isGroup: cbGroup, quotedText: cbQuotedText || null } });
               const replyText = typeof result === 'string' ? result : (result?.text || result?.reply || '');
               if (replyText) {
-                if (chatbera.voiceDecision({ chatId: remoteJid, isGroup: cbGroup, senderJid: sender })) {
-                  try { const buf = await chatbera.ttsBuffer(replyText); await sock.sendMessage(remoteJid, { audio: buf, mimetype: 'audio/mpeg', ptt: true }, { quoted: msg }); }
-                  catch { await sock.sendMessage(remoteJid, { text: replyText }, { quoted: msg }); }
-                } else await sock.sendMessage(remoteJid, { text: replyText }, { quoted: msg });
+                const { sent } = await chatbera.sendVoiceOrText({ sock, chatId: remoteJid, msg, replyText,
+                  decision: chatbera.voiceDecision({ chatId: remoteJid, isGroup: cbGroup, senderJid: sender, fromVoiceNote: cbVoiceNote }) });
+                if (sent?.key) autoreply.addBotMessage(sent.key);
                 chatbera.countReply(remoteJid);
                 continue;
               }
