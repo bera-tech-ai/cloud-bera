@@ -3058,6 +3058,17 @@ const GENERAL_TOOLS = [
   { type:'function', function:{ name:'berahost_deploy', description:'Owner only. Deploy a public GitHub repo to BeraHost. Accepted is not live until BeraHost reports RUNNING.', parameters:{type:'object',properties:{repoUrl:{type:'string'},name:{type:'string'}},required:['repoUrl']} } },
   { type:'function', function:{ name:'berahost_status', description:'Owner only. List BeraHost deployments or one slug status.', parameters:{type:'object',properties:{slug:{type:'string'}}} } },
   { type:'function', function:{ name:'bera_screenshot_analyze', description:'Remote screenshot (no local browser) + vision analysis of a URL. Sends screenshot to chat.', parameters:{type:'object',properties:{url:{type:'string'},prompt:{type:'string'}},required:['url']} } },
+  { type:'function', function:{ name:'bera_pin_message', description:'Owner only. Pin or unpin the quoted/replied message in this chat. Truthful: only claim pinned after WhatsApp accepts.', parameters:{type:'object',properties:{pin:{type:'boolean'}},required:[]} } },
+  { type:'function', function:{ name:'bera_send_to', description:'Owner only. Send a message to a named person (phone number) or group JID. Returns a preview token first; owner must confirm with confirm <token> within 2 minutes. Never claim sent before confirmation.', parameters:{type:'object',properties:{target:{type:'string'},text:{type:'string'}},required:['target','text']} } },
+  { type:'function', function:{ name:'bera_status_post', description:'Owner only. Post a WhatsApp status (text, or image URL with caption).', parameters:{type:'object',properties:{text:{type:'string'},imageUrl:{type:'string'}},required:[]} } },
+  { type:'function', function:{ name:'bera_member_lookup', description:'Look up group members by name or number WITHOUT tagging/mentioning anyone.', parameters:{type:'object',properties:{query:{type:'string'}},required:[]} } },
+  { type:'function', function:{ name:'bera_settings', description:'Owner only. Get or set Bera toggles: autoread, autotyping, autobio, anticall, antiviewonce.', parameters:{type:'object',properties:{key:{type:'string'},enabled:{type:'boolean'}},required:[]} } },
+  { type:'function', function:{ name:'bera_backup', description:'Owner only. Create a backup zip of bot data (sessions/secrets excluded) and send it to this chat.', parameters:{type:'object',properties:{},required:[]} } },
+  { type:'function', function:{ name:'bera_project_remember', description:'Permanently remember a project Agent Bera built/edited: name, repo, deployment, notes, revision log. Edit without deploy stays local until owner says deploy.', parameters:{type:'object',properties:{name:{type:'string'},repo:{type:'string'},deployment:{type:'string'},notes:{type:'string'}},required:['name']} } },
+  { type:'function', function:{ name:'bera_project_list', description:'List permanently remembered projects with repo/deployment/revisions.', parameters:{type:'object',properties:{},required:[]} } },
+  { type:'function', function:{ name:'bera_find_commands', description:'Search the Bera AI command registry by keyword. Use before saying a command does not exist.', parameters:{type:'object',properties:{query:{type:'string'}},required:['query']} } },
+  { type:'function', function:{ name:'bera_run_command', description:'Run a registered Bera AI WhatsApp command by name with arguments, in this chat (e.g. command=tagall, args=hello). Owner-gated commands still enforce owner checks.', parameters:{type:'object',properties:{command:{type:'string'},args:{type:'string'}},required:['command']} } },
+  { type:'function', function:{ name:'bera_casper_download', description:'Download media via Casper free API: kind youtube-audio|youtube-video|tiktok|instagram, url. Sends media to chat.', parameters:{type:'object',properties:{kind:{type:'string'},url:{type:'string'}},required:['kind','url']} } },
 ];
 
 const GROUP_TOOLS = [
@@ -8261,6 +8272,19 @@ async function toolBerahostDeploy(args, ctx) { if (!beraOwner(ctx)) return { ok:
 async function toolBerahostStatus(args, ctx) { if (!beraOwner(ctx)) return { ok:false, error:'Owner only.' }; return args.slug ? beraHost.deploymentStatus(args.slug) : beraHost.listDeployments(); }
 async function toolBeraScreenshotAnalyze(args, ctx) { const shot = await beraHost.fetchScreenshot(args.url); if(!shot.ok) return shot; if(ctx?.sock && ctx?.chatId) await ctx.sock.sendMessage(ctx.chatId,{image:shot.buffer,caption:`📸 ${args.url}`}); const v = await beraHost.analyzeImage(shot.buffer, args.prompt); return { ok:true, screenshotSent:!!(ctx?.sock&&ctx?.chatId), analysis:v.ok?v.text:null, visionError:v.ok?null:v.error }; }
 
+const beraActions = require('../bera/actions');
+async function toolBeraPin(args, ctx) { if (!beraOwner(ctx)) return { ok:false, error:'Owner only.' }; if (!ctx?.sock) return { ok:false, error:'No socket.' }; return beraActions.pinMessage(ctx.sock, ctx.chatId, ctx.quotedMessageKey || ctx.repliedToMessageKey, args.pin !== false); }
+async function toolBeraSendTo(args, ctx) { if (!beraOwner(ctx)) return { ok:false, error:'Owner only.' }; const token = beraScheduler.createPending('sendto', { target: args.target, text: args.text }, ctx.senderJid); return { ok:true, preview:{to:args.target,text:args.text}, confirm:`confirm ${token}`, note:'Owner must confirm within 2 minutes. Not sent yet.' }; }
+async function toolBeraStatusPost(args, ctx) { if (!beraOwner(ctx)) return { ok:false, error:'Owner only.' }; if (!ctx?.sock) return { ok:false, error:'No socket.' }; return beraActions.statusPost(ctx.sock, args); }
+async function toolBeraMemberLookup(args, ctx) { if (!ctx?.sock || !ctx?.isGroup) return { ok:false, error:'Group chat only.' }; return beraActions.memberLookup(ctx.sock, ctx.chatId, args.query || ''); }
+async function toolBeraSettings(args, ctx) { if (!beraOwner(ctx)) return { ok:false, error:'Owner only.' }; if (!args.key) return { ok:true, settings: beraActions.getSettings() }; return beraActions.setSetting(args.key, !!args.enabled); }
+async function toolBeraBackup(args, ctx) { if (!beraOwner(ctx)) return { ok:false, error:'Owner only.' }; const b = await beraActions.makeBackup(); if (ctx?.sock && ctx?.chatId) await ctx.sock.sendMessage(ctx.chatId, { document:b.buffer, mimetype:'application/zip', fileName:b.fileName, caption:`Bera backup · ${b.files} data files` }); return { ok:true, files:b.files, bytes:b.bytes, sent:!!(ctx?.sock&&ctx?.chatId) }; }
+async function toolBeraProjectRemember(args) { return beraActions.rememberProject(args); }
+async function toolBeraProjectList() { return beraActions.listProjects(); }
+async function toolBeraFindCommands(args) { const q = String(args.query||'').toLowerCase(); const sections = require('../plugins').getMenuSections(); const all = [...new Set(sections.flatMap(x=>x.commands))]; return { ok:true, total: all.length, matches: all.filter(c=>c.toLowerCase().includes(q)).slice(0,50) }; }
+async function toolBeraRunCommand(args, ctx) { const plugins = require('../plugins'); const input = `${args.command} ${args.args||''}`.trim(); if (!plugins.isExplicitCommand(input)) return { ok:false, error:`Unknown command ${args.command}. Use bera_find_commands.` }; const r = await plugins.route({ sock:ctx.sock, chatId:ctx.chatId, senderJid:ctx.senderJid, isOwner:beraOwner(ctx), isGroup:ctx.isGroup, groupMeta:ctx.groupMeta, mentions:ctx.mentions||[], quotedParticipant:ctx.quotedParticipant, quotedText:ctx.quotedText, quotedMessageKey:ctx.quotedMessageKey }, input); if (r.handled && r.text && ctx?.sock) await ctx.sock.sendMessage(ctx.chatId, { text:r.text }); return { ok:!!r.handled, text:r.text||null }; }
+async function toolBeraCasperDownload(args, ctx) { const r = await beraActions.casperDownload(args.kind, args.url); if (!r.ok) return r; if (ctx?.sock && ctx?.chatId) { const audio = args.kind==='youtube-audio'; await ctx.sock.sendMessage(ctx.chatId, audio ? { audio:{url:r.url}, mimetype:'audio/mpeg' } : { video:{url:r.url}, caption:r.title||'Bera AI download' }); } return { ok:true, url:r.url, sent:!!(ctx?.sock&&ctx?.chatId) }; }
+
 const IMPL = {
   bera_schedule_promo: toolBeraSchedulePromo,
   bera_broadcast: toolBeraBroadcast,
@@ -8269,6 +8293,17 @@ const IMPL = {
   berahost_deploy: toolBerahostDeploy,
   berahost_status: toolBerahostStatus,
   bera_screenshot_analyze: toolBeraScreenshotAnalyze,
+  bera_pin_message: toolBeraPin,
+  bera_send_to: toolBeraSendTo,
+  bera_status_post: toolBeraStatusPost,
+  bera_member_lookup: toolBeraMemberLookup,
+  bera_settings: toolBeraSettings,
+  bera_backup: toolBeraBackup,
+  bera_project_remember: toolBeraProjectRemember,
+  bera_project_list: toolBeraProjectList,
+  bera_find_commands: toolBeraFindCommands,
+  bera_run_command: toolBeraRunCommand,
+  bera_casper_download: toolBeraCasperDownload,
   server_info: toolServerInfo,
   read_logs: toolReadLogs,
   mcp_status: toolMcpStatus,
