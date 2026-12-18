@@ -61,5 +61,104 @@ const assert = require('assert');
       assert.ok(/bossblast/.test(router.buildNormalMenuText({ isOwner: true, isGroup: false })));
     } finally { commandPrefix.setPrefix('off'); }
   });
+  await t('chatbera on: greetings/normal chat never prefix error', async () => {
+    const commandPrefix = require('../src/plugins/commandPrefix');
+    commandPrefix.setPrefix('.');
+    try {
+      // Normal messages fall through plugins to ChatBera/AI.
+      for (const text of ['Hi', 'Hello', 'hello there', 'habari yako', 'how are you today']) {
+        const r = await plugins.route(ctx, text);
+        assert.ok(!/needs the configured prefix/i.test(r.text || ''), `${text}: ${r.text}`);
+      }
+      for (const text of ['Hi', 'Hello', 'habari yako']) {
+        assert.strictEqual(commandPrefix.needsPrefix(commandPrefix.parseCommand(text)), false, text);
+      }
+      // Recognised commands without prefix still get the prefix prompt
+      // (ChatBera-off path: plugin route is what the router calls).
+      const cmd = await plugins.route(ctx, 'coinflip');
+      assert.ok(/\.coinflip/.test(cmd.text || ''), cmd.text);
+      const qol = await plugins.route(ctx, 'quote');
+      assert.ok(/\.quote/.test(qol.text || ''), qol.text);
+      // ChatBera per-chat on is enough in a group (no second global toggle),
+      // owner's own typed message counts, bot output never loops.
+      chatbera.setGroupEnabled(false); chatbera.setChatEnabled('1@g.us', true);
+      assert.strictEqual(chatbera.shouldReply({ chatId: '1@g.us', isGroup: true, fromMe: false, agentClaimed: false }), true);
+      assert.strictEqual(chatbera.shouldReply({ chatId: '1@g.us', isGroup: true, fromMe: true, agentClaimed: false, allowOwn: true, isBotMessage: false }), true);
+      assert.strictEqual(chatbera.shouldReply({ chatId: '1@g.us', isGroup: true, fromMe: true, agentClaimed: false, allowOwn: true, isBotMessage: true }), false);
+      // Explicit per-chat off wins over global group on; PM per-chat on works.
+      chatbera.setGroupEnabled(true); chatbera.setChatEnabled('1@g.us', false);
+      assert.strictEqual(chatbera.shouldReply({ chatId: '1@g.us', isGroup: true, fromMe: false, agentClaimed: false }), false);
+      chatbera.setChatEnabled('2547@s.whatsapp.net', true);
+      assert.strictEqual(chatbera.shouldReply({ chatId: '2547@s.whatsapp.net', isGroup: false, fromMe: false, agentClaimed: false }), true);
+      chatbera.setChatEnabled('1@g.us', true);
+    } finally { commandPrefix.setPrefix('off'); }
+  });
+  await t('categorized menu, agent/bera prefix-free, quoted reply gate', async () => {
+    const commandPrefix = require('../src/plugins/commandPrefix');
+    const router = require('../src/core/router');
+    const { evaluateCallGate } = require('../src/core/callGate');
+    commandPrefix.setPrefix('.');
+    try {
+      const main = router.buildMenuText({ isOwner: true, isGroup: true });
+      assert.ok(/𝐌𝐀𝐈𝐍 𝐌𝐄𝐍𝐔/.test(main) && /𝐓𝐎𝐎𝐋𝐒.*\(\d+\)/.test(main) && /tools menu/.test(main), main);
+      assert.ok(!/tap a button/i.test(main));
+      assert.ok(router.menuCategories({ isOwner: true, isGroup: true }).every((c) => c.count > 0));
+      const tools = router.buildCategoryMenuText('tools', { isOwner: true, isGroup: true });
+      assert.ok(/𝐓𝐎𝐎𝐋𝐒 𝐌𝐄𝐍𝐔/.test(tools) && tools.length > 200, tools);
+      assert.ok(/coinflip/.test(router.buildCategoryMenuText('games', { isOwner: true, isGroup: true })));
+      assert.ok(/bossblast/.test(router.buildCategoryMenuText('agent', { isOwner: true, isGroup: true })));
+      assert.strictEqual(router.buildCategoryMenuText('nope', { isOwner: true, isGroup: true }), null);
+      assert.ok(/bossblast/.test(router.buildNormalMenuText({ isOwner: true, isGroup: true })));
+      for (const text of ['tools menu', 'games menu', 'agent do a task', 'bera hello there']) {
+        assert.strictEqual(commandPrefix.needsPrefix(commandPrefix.parseCommand(text)), false, text);
+        const r = await plugins.route(ctx, text);
+        assert.ok(!/needs the configured prefix|Try: `\.bera/i.test(r.text || ''), `${text}: ${r.text}`);
+      }
+      const gateDeps = {
+        isGroup: true, senderJid: '2547@s.whatsapp.net', actorJid: '2547@s.whatsapp.net',
+        sock: {}, preJidMap: null, senderIsElevated: false, botNameList: ['bera', 'bera ai'], selfNums: [],
+        jidResolver: { isSelfJid: () => false, resolve: (x) => x, matchesAny: () => false },
+        commandPlugins: plugins,
+        autoreply: { isTrackedBotMessageReplied: () => false, isBotMessageReplied: () => false },
+        config: {},
+        stripBotAddress: (t) => String(t).replace(/^(?:bera ai|bera)\b[\s,;:.!?-]*/i, '').trim(),
+        botNameWordPattern: (n) => new RegExp(`\\b${n}\\b`, 'i'),
+        botNamePattern: (n) => new RegExp(`^${n}\\b`, 'i'),
+        isCoreMenuCommand: () => false,
+        numFromJid: (j) => String(j).split('@')[0],
+      };
+      const agentGate = evaluateCallGate({ ...gateDeps, mt: { conversation: 'agent build a site' }, msg: { key: { remoteJid: '1@g.us', participant: '2547@s.whatsapp.net' } } });
+      assert.strictEqual(agentGate.isAddressed, true); assert.strictEqual(agentGate.cleanText, 'build a site');
+      const beraGate = evaluateCallGate({ ...gateDeps, mt: { conversation: 'bera hello' }, msg: { key: { remoteJid: '1@g.us', participant: '2547@s.whatsapp.net' } } });
+      assert.strictEqual(beraGate.isAddressed, true); assert.strictEqual(beraGate.cleanText, 'hello');
+      // Quoted reply to another user, addressed to agent: wakes, keeps quote.
+      const quotedGate = evaluateCallGate({ ...gateDeps,
+        mt: { extendedTextMessage: { text: 'agent explain this', contextInfo: { stanzaId: 'q1', participant: '2548@s.whatsapp.net', quotedMessage: { conversation: 'original message' } } } },
+        msg: { key: { remoteJid: '1@g.us', participant: '2547@s.whatsapp.net' } } });
+      assert.strictEqual(quotedGate.isAddressed, true);
+      assert.strictEqual(quotedGate.quotedCallText, 'original message');
+      assert.strictEqual(quotedGate.cleanText, 'explain this');
+    } finally { commandPrefix.setPrefix('off'); }
+  });
+  await t('voice routing: group anyone, PM per sender, mock TTS', async () => {
+    chatbera.setChatEnabled('1@g.us', true); chatbera.setVoiceChat('1@g.us', true);
+    assert.strictEqual(chatbera.voiceDecision({ chatId: '1@g.us', isGroup: true, senderJid: 'any@s.whatsapp.net', autoOnly: true }), true);
+    chatbera.setVoiceChat('1@g.us', false);
+    assert.strictEqual(chatbera.voiceDecision({ chatId: '1@g.us', isGroup: true, senderJid: 'any@s.whatsapp.net', fromVoiceNote: true }), false);
+    chatbera.setVoiceReply('a@s.whatsapp.net', true); chatbera.setVoiceReply('b@s.whatsapp.net', false);
+    assert.strictEqual(chatbera.voiceDecision({ chatId: 'a@s.whatsapp.net', isGroup: false, senderJid: 'a@s.whatsapp.net', autoOnly: true }), true);
+    assert.strictEqual(chatbera.voiceDecision({ chatId: 'b@s.whatsapp.net', isGroup: false, senderJid: 'b@s.whatsapp.net', autoOnly: true }), false);
+    // Mock TTS: voice decision sends ptt audio; TTS failure falls back to text.
+    sent.length = 0;
+    const v = await chatbera.sendVoiceOrText({ sock, chatId: '1@g.us', msg: { key: { id: 'm1' } }, replyText: 'habari', decision: true, tts: async () => Buffer.from('audio') });
+    assert.strictEqual(v.voice, true); assert.strictEqual(sent[0].msg.ptt, true); assert.ok(sent[0].msg.audio);
+    sent.length = 0;
+    const f = await chatbera.sendVoiceOrText({ sock, chatId: '1@g.us', msg: { key: { id: 'm2' } }, replyText: 'habari', decision: true, tts: async () => { throw new Error('tts down'); } });
+    assert.strictEqual(f.voice, false); assert.strictEqual(sent[0].msg.text, 'habari');
+    sent.length = 0;
+    const t2 = await chatbera.sendVoiceOrText({ sock, chatId: '1@g.us', msg: { key: { id: 'm3' } }, replyText: 'habari', decision: false, tts: async () => Buffer.from('x') });
+    assert.strictEqual(t2.voice, false); assert.strictEqual(sent[0].msg.text, 'habari');
+    chatbera.setVoiceChat('1@g.us', true);
+  });
   console.log(`\n${pass} tests passed`);
 })().catch(e => { console.error(e); process.exit(1); });
