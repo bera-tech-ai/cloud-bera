@@ -77,7 +77,14 @@ function evaluateCallGate({
       const pattern = (ambiguousInGroup && botNamePattern) ? botNamePattern(name) : botNameWordPattern(name);
       return pattern.test(callText);
     });
-  const cleanText = stripBotAddress(callText, botNameList);
+  // `agent <task>` / `bera <message>` work without prefix, always addressed.
+  // Strip the leading call word so the AI receives the task itself; quoted
+  // context is attached later by the router.
+  const parsedCall = commandPlugins.parseCommand ? commandPlugins.parseCommand(callText) : { text: callText, hadPrefix: false };
+  const agentCall = /^(?:agent|bera(?:\s+ai)?)(?:\s+|$)/i.test(parsedCall.text.trim());
+  const callBody = parsedCall.hadPrefix ? parsedCall.text.trim() : callText;
+  const cleanText = stripBotAddress(callBody, botNameList)
+    .replace(/^(?:agent)(?:\s+|$)/i, '').trim();
   // Forwarded messages often carry Bera's name in quoted/forwarded content and
   // should not wake the bot in groups unless the user explicitly addressed Bera.
   const forwardedNameWake = namedBot && !(isGroup && isForwarded);
@@ -129,7 +136,7 @@ function evaluateCallGate({
     && !(joinLike && !joinPayload)
     && !(leaveLike && !leaveValid);
 
-  const explicitCall = mentionCall || forwardedNameWake
+  const explicitCall = agentCall || mentionCall || forwardedNameWake
     || quotedInvestigateCall
     || commandPlugins.parseCommand(cleanText).hadPrefix
     || builtInCommand
@@ -170,6 +177,7 @@ function evaluateCallGate({
   }
 
   const wakeReasons = [];
+  if (agentCall) wakeReasons.push('agent/bera call');
   if (forwardedNameWake) wakeReasons.push('Bera name in text');
   if (mentionCall) wakeReasons.push(isGroup ? 'group mention of Bera' : 'direct mention of Bera');
   if (quotedInvestigateCall) wakeReasons.push('quoted investigation request');
@@ -204,6 +212,7 @@ function evaluateCallGate({
     leaveLike,
     leaveValid,
     explicitCommandCall,
+    agentCall,
     explicitCall,
     isAddressed,
     isBareCall,
