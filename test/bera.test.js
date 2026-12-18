@@ -37,5 +37,29 @@ const assert = require('assert');
   await t('member lookup no tag', async () => { const actions = require('../src/bera/actions'); const r = await actions.memberLookup(sock, '1@g.us', '2541'); assert.strictEqual(r.hits.length, 1); assert.ok(!('mentions' in r)); });
   await t('settings + project memory', () => { const actions = require('../src/bera/actions'); assert.strictEqual(actions.setSetting('anticall', true).ok, true); assert.ok(actions.rememberProject({ name: 'test-project' }).ok); assert.ok(actions.listProjects().projects.some(p => p.name === 'test-project')); });
   await t('sendto confirm flow', async () => { const parity = require('../src/plugins/beraParity'); const r = await parity.route(ctx, 'sendto 254700000001 hello'); const tok = r.text.match(/confirm ([a-f0-9]+)/)[1]; sent.length = 0; const c = await bera.route(ctx, `confirm ${tok}`); assert.ok(/Sent to/.test(c.text)); assert.strictEqual(sent[0].msg.text, 'hello'); });
+  await t('no button menu; core texts work with prefix set', async () => {
+    const commandPrefix = require('../src/plugins/commandPrefix');
+    const router = require('../src/core/router');
+    commandPrefix.setPrefix('.');
+    try {
+      // Button display texts + mapped actions never need the prefix.
+      for (const text of ['Main menu', 'All commands', 'Support', 'About Bera', 'menu', 'normal menu', 'bot info', 'support', 'ping']) {
+        assert.strictEqual(commandPrefix.needsPrefix(commandPrefix.parseCommand(text)), false, text);
+        const r = await plugins.route(ctx, text);
+        assert.ok(!/needs the configured prefix/i.test(r.text || ''), `${text}: ${r.text}`);
+      }
+      // Other commands still need it; prefixed form still parses.
+      assert.strictEqual(commandPrefix.needsPrefix(commandPrefix.parseCommand('coinflip')), true);
+      assert.strictEqual(commandPrefix.parseCommand('.ping').hadPrefix, true);
+      // Button resolution by id and by display-text fallback.
+      assert.strictEqual(router.resolveButtonAction({ id: 'nav:menu', displayText: 'Main menu' }), 'menu');
+      assert.strictEqual(router.resolveButtonAction({ id: 'unknown', displayText: 'About Bera' }), 'bot info');
+      assert.strictEqual(router.resolveButtonAction({ id: 'menu:support', displayText: 'Support' }), 'support');
+      // No buttons attached anywhere in the router; menu is full text.
+      const routerSrc = require('fs').readFileSync(require('path').join(__dirname, '../src/core/router.js'), 'utf8');
+      assert.ok(!/MAIN_MENU_BUTTONS|COMMAND_REPLY_BUTTONS/.test(routerSrc));
+      assert.ok(/bossblast/.test(router.buildNormalMenuText({ isOwner: true, isGroup: false })));
+    } finally { commandPrefix.setPrefix('off'); }
+  });
   console.log(`\n${pass} tests passed`);
 })().catch(e => { console.error(e); process.exit(1); });
