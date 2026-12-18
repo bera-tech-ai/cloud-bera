@@ -228,15 +228,71 @@ function resolveButtonAction(buttonReply) {
     || null;
 }
 
+// Categorized menu (Bera direction, no buttons): `menu` lists categories
+// with counts, `<category> menu` shows that category, `normal menu` is full.
+const MENU_CATEGORIES = [
+  { key: 'main', label: '𝐌𝐀𝐈𝐍', aliases: ['main', 'status', 'menu'], core: ['Menu & Status'], plugin: [] },
+  { key: 'tools', label: '𝐓𝐎𝐎𝐋𝐒', aliases: ['tools', 'tool', 'utility', 'utilities', 'checker', 'network', 'server', 'api', 'extras'], core: ['Utilities'], plugin: ['𝐂𝐇𝐄𝐂𝐊𝐄𝐑 𝐓𝐎𝐎𝐋𝐒', '𝐒𝐄𝐑𝐕𝐄𝐑 𝐈𝐍𝐅𝐎', '𝐍𝐄𝐓𝐖𝐎𝐑𝐊 (PUBLIC)', '𝐔𝐓𝐈𝐋𝐈𝐓𝐘 𝐋𝐎𝐎𝐊𝐔𝐏', 'API Commands', '𝐄𝐗𝐓𝐑𝐀𝐒'] },
+  { key: 'games', label: '𝐆𝐀𝐌𝐄𝐒', aliases: ['games', 'game', 'fun games'], core: ['Games'], plugin: [] },
+  { key: 'group', label: '𝐆𝐑𝐎𝐔𝐏', aliases: ['group', 'groups'], core: [], plugin: ['𝐆𝐑𝐎𝐔𝐏 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒'] },
+  { key: 'media', label: '𝐌𝐄𝐃𝐈𝐀', aliases: ['media', 'music', 'fun', 'download'], core: [], plugin: ['𝐌𝐔𝐒𝐈𝐂 & 𝐌𝐄𝐃𝐈𝐀', '𝐌𝐄𝐃𝐈𝐀 & 𝐅𝐔𝐍'] },
+  { key: 'agent', label: '𝐀𝐆𝐄𝐍𝐓', aliases: ['agent', 'bera', 'enhancements', 'ai'], core: [], plugin: ['𝐁𝐄𝐑𝐀 𝐄𝐍𝐇𝐀𝐍𝐂𝐄𝐌𝐄𝐍𝐓𝐒'] },
+  { key: 'github', label: '𝐆𝐈𝐓𝐇𝐔𝐁', aliases: ['github', 'git', 'clone'], core: [], plugin: ['𝐆𝐈𝐓𝐇𝐔𝐁', '𝐂𝐋𝐎𝐍𝐄 (PUBLIC)', '𝐆𝐈𝐓𝐇𝐔𝐁 (PUBLIC LOOKUP)'] },
+  { key: 'religion', label: '𝐑𝐄𝐋𝐈𝐆𝐈𝐎𝐍', aliases: ['religion', 'quran', 'bible', 'islam'], core: [], plugin: ['𝐑𝐄𝐋𝐈𝐆𝐈𝐎𝐍 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒', '𝐀𝐋-𝐐𝐔𝐑𝐀𝐍'] },
+  { key: 'owner', label: '𝐎𝐖𝐍𝐄𝐑', aliases: ['owner', 'owners', 'admin'], core: [], plugin: ['Owner Only'] },
+];
+function visiblePluginSections({ isOwner = false, isGroup = false } = {}) {
+  return commandPlugins.getMenuSections()
+    .filter(({ title }) => {
+      if (!isOwner && title === 'Owner Only') return false;
+      if (!isOwner && title === '𝐆𝐈𝐓𝐇𝐔𝐁') return false;
+      if (!isGroup && title === '𝐆𝐑𝐎𝐔𝐏 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒') return false;
+      return true;
+    })
+    .map(({ title, commands }) => ({
+      title,
+      commands: title === '𝐒𝐄𝐑𝐕𝐄𝐑 𝐈𝐍𝐅𝐎' && !isOwner ? commands.filter((n) => n !== 'vpsinfo') : commands,
+    }))
+    .filter(({ commands }) => commands.length);
+}
+function menuCategories({ isOwner = false, isGroup = false } = {}) {
+  const plugins = visiblePluginSections({ isOwner, isGroup });
+  return MENU_CATEGORIES.map((cat) => {
+    const sections = [
+      ...CORE_NORMAL_MENU_SECTIONS.filter(({ title }) => cat.core.includes(title))
+        .map(({ title, commands }) => ({ title, commands: title === 'Utilities' && !isOwner ? commands.filter((n) => n !== 'setprefix') : commands, core: true })),
+      ...plugins.filter(({ title }) => cat.plugin.includes(title)).map((s) => ({ ...s, core: false })),
+    ].filter(({ commands }) => commands.length);
+    const count = new Set(sections.flatMap(({ commands }) => commands.map((c) => c.toLowerCase()))).size;
+    return { ...cat, sections, count };
+  }).filter(({ count }) => count > 0);
+}
+function findMenuCategory(name, opts = {}) {
+  const key = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return menuCategories(opts).find((cat) => cat.key === key || cat.aliases.includes(key)) || null;
+}
+function buildCategoryMenuText(name, { isOwner = false, isGroup = false } = {}) {
+  const cat = findMenuCategory(name, { isOwner, isGroup });
+  if (!cat) return null;
+  const prefix = commandPlugins.getPrefix();
+  const body = cat.sections.map(({ title, commands, core }) => [
+    `│ ❐➻ *${title}*`,
+    ...commands.map((cmd) => `│ ❐➻ \`${core ? '' : prefix}${cmd}\``),
+  ].join('\n')).join('\n│\n');
+  return `╭─〘 *${cat.label} 𝐌𝐄𝐍𝐔* 〙\n│ ❐➻ ${cat.count} commands\n│\n${body}\n│\n│ ❐➻ Type \`menu\` for categories\n│ ❐➻ Type \`normal menu\` for all commands\n╰──────────⊷`;
+}
+
 function isCoreMenuCommand(input) {
   const text = String(input || '').trim().toLowerCase();
+  if (/^(?:[a-z ]+)\s+menu$/.test(text) && findMenuCategory(text.replace(/\s+menu$/, ''), { isOwner: true, isGroup: true })) return true;
   return CORE_NORMAL_MENU_SECTIONS.some(({ commands }) => commands.some((name) => {
     const candidate = name.toLowerCase();
     return text === candidate || (!EXACT_CORE_COMMANDS.has(candidate) && text.startsWith(`${candidate} `));
   }));
 }
 
-function buildMenuText(isOwner = false) {
+function buildMenuText(opts = false) {
+  const { isOwner = false, isGroup = false } = typeof opts === 'object' && opts !== null ? opts : { isOwner: !!opts };
   const version = '3.0.0';
   const mode = obsidian.getGlobalMode();
   const prefix = commandPlugins.getPrefix() || 'None';
@@ -259,9 +315,9 @@ function buildMenuText(isOwner = false) {
     timeZone: 'Africa/Nairobi', hour: '2-digit', hour12: false,
   }).format(now));
   const greetEmoji = nairobiHour < 12 ? '☀️' : nairobiHour < 18 ? '🌤️' : '🌙';
-  const ownerSection = isOwner
-    ? `\n\n╭─〘 *𝐎𝐖𝐍𝐄𝐑 𝐂𝐎𝐍𝐓𝐑𝐎𝐋𝐒* 〙\n│ ❐➻ \`${commandPlugins.getPrefix()}owner menu\`\n│ ❐➻ \`${commandPlugins.getPrefix()}owner status\`\n│ ❐➻ \`${commandPlugins.getPrefix()}model\`\n│ ❐➻ \`${commandPlugins.getPrefix()}private\` / \`${commandPlugins.getPrefix()}public\`\n│ ❐➻ \`${commandPlugins.getPrefix()}clear memory here\`\n│ ❐➻ \`${commandPlugins.getPrefix()}clear memory all\`\n│ ❐➻ \`${commandPlugins.getPrefix()}autostatus view on/off\`\n│ ❐➻ \`${commandPlugins.getPrefix()}autotyping on/off\`\n│ ❐➻ \`${commandPlugins.getPrefix()}autoread on/off\`\n│ ❐➻ \`${commandPlugins.getPrefix()}test call <message>\`\n│ ❐➻ \`${commandPlugins.getPrefix()}memory backup\` / \`memory restore <id>\`\n╰──────────⊷`
-    : '';
+  const categories = menuCategories({ isOwner, isGroup });
+  const total = categories.reduce((n, c) => n + c.count, 0);
+  const categoryLines = categories.map((c) => `│ ❐➻ *${c.label}* (${c.count}) — \`${c.key} menu\``).join('\n');
   return `╭─〘 *𝐁𝐄𝐑𝐀 𝐀𝐈* 〙
 ┃❍ ʙᴏᴛ ɴᴀᴍᴇ 「 *𝗕𝗘𝗥𝗔 𝗔𝗜* 」
 ┃❍ ᴠᴇʀsɪᴏɴ : ${version}
@@ -273,12 +329,14 @@ function buildMenuText(isOwner = false) {
 ┃ 🕒 ${nairobiTime} ${greetEmoji}
 ╰──────────⊷
 
-╭─〘 *𝐌𝐄𝐍𝐔* 〙
-│ ❐➻ *Talk to me*
-│ Ask a question, search the web, get help writing or coding, or summarize a link.
-│ Ask for an image, share a photo for analysis, or send a document or voice note.
+╭─〘 *𝐌𝐀𝐈𝐍 𝐌𝐄𝐍𝐔* 〙
+│ ❐➻ ${total} commands in ${categories.length} categories
 │
-│ Tap a button below or type \`normal menu\` to see the available commands.${ownerSection}
+${categoryLines}
+│
+│ ❐➻ Type \`<category> menu\` e.g. \`tools menu\`
+│ ❐➻ Type \`normal menu\` for all commands
+│ ❐➻ Talk: \`bera <message>\` · Agent: \`agent <task>\`
 ╰──────────⊷`;
 }
 
@@ -1821,7 +1879,9 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         if (/^(?:bot info|about bera|about)$/i.test(t)) return sendText(jid, buildAboutText());
         if (/^(?:support|help support)$/i.test(t)) return sendText(jid, buildSupportText());
         if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(t)) return sendText(jid, buildCapabilitiesText());
-        if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(t)) return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
+        if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(t)) return sendText(jid, buildMenuText({ isOwner: senderIsOwner, isGroup }));
+        const fastCatMenu = t.match(/^([a-z ]+?)\s+menu$/i);
+        if (fastCatMenu) { const catText = buildCategoryMenuText(fastCatMenu[1], { isOwner: senderIsOwner, isGroup }); if (catText) return sendText(jid, catText); }
         const statusAlias = t.match(/^(?:\/|!)?(up|ping|ping2|uptime|alive|test)$/i);
         if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt));
 
@@ -2076,7 +2136,12 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         return sendText(jid, buildCapabilitiesText());
       }
       if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(coreText)) {
-        return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
+        return sendText(jid, buildMenuText({ isOwner: senderIsOwner, isGroup }));
+      }
+      const catMenu = coreText.match(/^([a-z ]+?)\s+menu$/i);
+      if (catMenu) {
+        const catText = buildCategoryMenuText(catMenu[1], { isOwner: senderIsOwner, isGroup });
+        if (catText) return sendText(jid, catText);
       }
 
       if (/^(?:\/ctx|ctx|usage|token\s*usage)$/i.test(cleanText.trim())) {
@@ -2921,7 +2986,11 @@ User language preference: ${userLang}. Reply in that language when reasonable.`)
       // If the user spoke via a voice note / audio, reply with a voice note (UK female voice).
       const isAudioIn = curMediaType === 'audioMessage' || mt.ptvMessage;
       let sentMsg;
-      const preferVoice = isAudioIn && !responseTargetJids.length && Math.random() < 0.55;
+      // Voice auto on (group: anyone; PM: per sender) => agent/bera replies
+      // as voice notes too, not only ChatBera.
+      let voiceAuto = false;
+      try { voiceAuto = require('../bera/chatbera').voiceDecision({ chatId: jid, isGroup, senderJid: resolvedSenderJid || senderJid, autoOnly: true }); } catch {}
+      const preferVoice = !responseTargetJids.length && (voiceAuto || (isAudioIn && Math.random() < 0.55));
       // Strip any leftover mention placeholders from the model's text. Real mentions
       // are attached via `mentions` metadata below, not by printing raw digits.
       answer = String(answer || '')
@@ -3043,4 +3112,4 @@ User language preference: ${userLang}. Reply in that language when reasonable.`)
   return { handleIncoming };
 }
 
-module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction };
+module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildCategoryMenuText, menuCategories, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction };
