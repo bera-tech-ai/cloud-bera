@@ -4,7 +4,7 @@ const logger = require('../logger');
 const groupAdmin = require('../features').groupAdmin;
 const moderation = require('../features').moderation;
 const birthdays = require('../features').birthdays;
-const sharp = require('sharp');
+const { loadSharp } = require('../utils/optionalSharp');
 const permissions = require('../utils/permissions');
 const roles = require('../features').roles;
 const afk = require('../features').afk;
@@ -120,7 +120,7 @@ async function renderWelcomeCard(groupName, memberNames) {
   const group = escapeXml(String(groupName || 'the group').slice(0, 60));
   const names = escapeXml(String(memberNames || 'New member').slice(0, 90));
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#13243a"/><stop offset="1" stop-color="#176b68"/></linearGradient></defs><rect width="900" height="420" rx="36" fill="url(#bg)"/><circle cx="760" cy="80" r="130" fill="#ffffff" opacity=".08"/><circle cx="110" cy="400" r="170" fill="#ffffff" opacity=".06"/><text x="64" y="130" fill="#a8f0d7" font-size="32" font-family="Arial,sans-serif" font-weight="700">WELCOME</text><text x="64" y="220" fill="#ffffff" font-size="48" font-family="Arial,sans-serif" font-weight="700">${names}</text><text x="64" y="290" fill="#d9e7f2" font-size="30" font-family="Arial,sans-serif">to ${group}</text><text x="64" y="365" fill="#a8f0d7" font-size="22" font-family="Arial,sans-serif">Bera AI · Community</text></svg>`;
-  return sharp(Buffer.from(svg, 'utf8')).png().toBuffer();
+  return loadSharp()(Buffer.from(svg, 'utf8')).png().toBuffer();
 }
 
 function mentionData(participants) {
