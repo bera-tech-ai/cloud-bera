@@ -19,6 +19,7 @@ const ownerDiagnostics = require('./ownerDiagnostics');
 const getPlugin = require('./getPlugin');
 const qualityOfLife = require('./qualityOfLife');
 const beraCommands = require('./beraCommands');
+const beraParity = require('./beraParity');
 
 function isExplicitCommand(text) {
   const command = commandPrefix.parseCommand(text).text.trim();
@@ -47,12 +48,15 @@ function isExplicitCommand(text) {
     || groupControl.isGroupPluginCommand(text)
     || groupCommands.isCommand(text)
     || ownerCommands.isOwnerPluginCommand(text)
-    || beraCommands.isCommand(text);
+    || beraCommands.isCommand(text)
+    || beraParity.isCommand(text);
 }
 
 async function route(ctx, text) {
   const bera = await beraCommands.route(ctx, text);
   if (bera.handled) return bera;
+  const parity = await beraParity.route(ctx, text);
+  if (parity.handled) return parity;
   const checker = getPlugin.isPluginEnabled('checkerTools') ? await checkerTools.route(ctx, text) : { handled: false };
   if (checker.handled) return checker;
   const server = getPlugin.isPluginEnabled('serverTools') ? await serverTools.route(ctx, text) : { handled: false };
@@ -108,7 +112,7 @@ function getMenuSections() {
     { title: '𝐂𝐇𝐄𝐂𝐊𝐄𝐑 𝐓𝐎𝐎𝐋𝐒', commands: checkerTools.menuCommands },
     { title: '𝐒𝐄𝐑𝐕𝐄𝐑 𝐈𝐍𝐅𝐎', commands: serverTools.menuCommands },
     { title: '𝐌𝐔𝐒𝐈𝐂 & 𝐌𝐄𝐃𝐈𝐀', commands: [...musicCommands.menuCommands] },
-    { title: '𝐁𝐄𝐑𝐀 𝐄𝐍𝐇𝐀𝐍𝐂𝐄𝐌𝐄𝐍𝐓𝐒', commands: beraCommands.menuCommands },
+    { title: '𝐁𝐄𝐑𝐀 𝐄𝐍𝐇𝐀𝐍𝐂𝐄𝐌𝐄𝐍𝐓𝐒', commands: [...beraCommands.menuCommands, ...beraParity.menuCommands] },
     { title: '𝐆𝐈𝐓𝐇𝐔𝐁', commands: githubCommands.menuCommands },
     { title: '𝐂𝐋𝐎𝐍𝐄 (PUBLIC)', commands: githubCommands.publicMenuCommands },
     { title: '𝐆𝐈𝐓𝐇𝐔𝐁 (PUBLIC LOOKUP)', commands: utilityLookupCommands.publicGithubMenuCommands },
