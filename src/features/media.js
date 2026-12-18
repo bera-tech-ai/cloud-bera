@@ -1261,7 +1261,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const sharp = require('sharp');
+const { loadSharp } = require('../utils/optionalSharp');
 const { Collection } = require('../db');
 const logger = require('../logger');
 const execFileP = promisify(execFile);
@@ -1321,7 +1321,7 @@ function getRandom(chatId = null) {
  */
 async function bufferToSticker(buffer) {
   try {
-    return await sharp(buffer)
+    return await loadSharp()(buffer)
       .rotate()
       .resize(STICKER_CONTENT_SIZE, STICKER_CONTENT_SIZE, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
       .extend({
