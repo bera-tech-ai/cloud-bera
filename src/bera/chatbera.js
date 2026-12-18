@@ -10,20 +10,42 @@ function setGroupEnabled(on) { const s = get(); s.groupEnabled = !!on; save(s); 
 function setVoiceChat(chatId, on) { const s = get(); s.voiceChats[chatId] = !!on; save(s); return s.voiceChats[chatId]; }
 function setVoiceReply(senderJid, on) { const s = get(); s.voiceReplies[senderJid] = !!on; save(s); return s.voiceReplies[senderJid]; }
 function setStatus(view, like) { const s = get(); if (view !== null && view !== undefined) s.statusView = !!view; if (like !== null && like !== undefined) s.statusLike = !!like; save(s); return { statusView: s.statusView, statusLike: s.statusLike }; }
-function shouldReply({ chatId, isGroup, fromMe, agentClaimed }) {
-  if (fromMe || agentClaimed) return false;
+function isEnabledForChat({ chatId, isGroup }) {
   const s = get();
-  const on = s.enabled[chatId] === true;
-  if (!on) return false;
-  if (isGroup && !s.groupEnabled) return false;
-  return true;
+  if (s.enabled[chatId] === false) return false; // explicit per-chat off wins
+  if (s.enabled[chatId] === true) return true; // 'chatbera here' alone is enough
+  return !!(isGroup && s.groupEnabled); // 'chatbera group on' covers groups
 }
-function voiceDecision({ chatId, isGroup, senderJid, fromVoiceNote = false }) {
+function shouldReply({ chatId, isGroup, fromMe, agentClaimed, allowOwn = false, isBotMessage = false }) {
+  if (agentClaimed || isBotMessage) return false;
+  // Owner's own typed messages may be answered when ChatBera is on for the
+  // chat (allowOwn, set by caller after bot-output check); bot output never.
+  if (fromMe && !allowOwn) return false;
+  return isEnabledForChat({ chatId, isGroup });
+}
+function voiceDecision({ chatId, isGroup, senderJid, fromVoiceNote = false, autoOnly = false }) {
   const s = get();
+  // Explicit voice auto off wins: text replies.
+  if (isGroup && s.voiceChats[chatId] === false) return false;
+  if (!isGroup && s.voiceReplies[senderJid] === false) return false;
   if (isGroup && s.voiceChats[chatId] === true) return true; // group voice: anyone, no tag needed
   if (!isGroup && s.voiceReplies[senderJid] === true) return true; // PM per sender
+  if (autoOnly) return false; // agent/bera: voice only when voice auto is on
   if (fromVoiceNote) return true;
   return (Number(s.replyCounts[chatId]) || 0) < 3;
+}
+// Send reply as voice note when decision says so, text otherwise / on TTS
+// failure. tts injectable for tests.
+async function sendVoiceOrText({ sock, chatId, msg, replyText, decision, tts = ttsBuffer }) {
+  if (decision) {
+    try {
+      const buf = await tts(replyText);
+      const sent = await sock.sendMessage(chatId, { audio: buf, mimetype: 'audio/mpeg', ptt: true }, { quoted: msg });
+      return { sent, voice: true };
+    } catch { /* fall through to text */ }
+  }
+  const sent = await sock.sendMessage(chatId, { text: replyText }, { quoted: msg });
+  return { sent, voice: false };
 }
 function countReply(chatId) { const s = get(); s.replyCounts[chatId] = (Number(s.replyCounts[chatId]) || 0) + 1; save(s); return s.replyCounts[chatId]; }
 async function ttsBuffer(text, lang = 'en') {
@@ -42,4 +64,4 @@ async function handleStatus(sock, msg) {
   if (s.statusLike) { await sock.sendMessage('status@broadcast', { react: { text: '❤️', key: msg.key } }, { statusJidList: [msg.key.participant || msg.key.remoteJid] }); liked = true; }
   return { viewed, liked };
 }
-module.exports = { PERSONA, get, setChatEnabled, setGroupEnabled, setVoiceChat, setVoiceReply, setStatus, shouldReply, voiceDecision, countReply, ttsBuffer, handleStatus, _store: store };
+module.exports = { PERSONA, get, setChatEnabled, setGroupEnabled, setVoiceChat, setVoiceReply, setStatus, isEnabledForChat, shouldReply, voiceDecision, sendVoiceOrText, countReply, ttsBuffer, handleStatus, _store: store };
