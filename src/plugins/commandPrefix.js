@@ -52,6 +52,12 @@ const PREFIX_EXEMPT_EXACT = new Set([
 function isPrefixExempt(commandText) {
   const text = String(commandText || '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (PREFIX_EXEMPT_EXACT.has(text)) return true;
+  // Greetings are conversation, never commands — never answer them with a
+  // prefix error (ChatBera/AI handles them instead).
+  if (/^(?:hi+|hello+|hey+|hallo|habari|jambo|mambo|sasa|niaje|good\s+(?:morning|afternoon|evening|night))\b/.test(text)) return true;
+  // Agent/chat calls and category menus never need the prefix (Bera direction).
+  if (/^(?:bera|agent)(?:\s|$)/.test(text)) return true;
+  if (/^[a-z ]+\s+menu$/.test(text)) return true;
   return /^(?:setprefix(?:\s|$)|owner\s+(?:menu|help|commands)(?:\s|$)|group\s+(?:menu|help|commands)(?:\s|$))/i.test(text);
 }
 
