@@ -233,7 +233,7 @@ function isCoreMenuCommand(input) {
 }
 
 function buildMenuText(isOwner = false) {
-  const version = '1.0.0';
+  const version = '3.0.0';
   const mode = obsidian.getGlobalMode();
   const prefix = commandPlugins.getPrefix() || 'None';
   const uptimeSeconds = Math.floor(process.uptime());
@@ -275,6 +275,65 @@ function buildMenuText(isOwner = false) {
 │ Ask for an image, share a photo for analysis, or send a document or voice note.
 │
 │ Tap a button below or type \`normal menu\` to see the available commands.${ownerSection}
+╰──────────⊷`;
+}
+
+function buildAboutText() {
+  return `╭─〘 *𝐀𝐁𝐎𝐔𝐓 𝐁𝐄𝐑𝐀* 〙
+┃❍ *Bruce Bera*
+┃❍ Software Developer | Full-Stack Engineer
+┃❍ AI Developer | Founder of Bera Tech
+┃❍ Handle: @call_me_bera
+┃❍ GitHub: github.com/bera-tech-ai
+╰──────────⊷
+
+╭─〘 *𝐁𝐄𝐑𝐀 𝐓𝐄𝐂𝐇* 〙
+│ ❐➻ *Bera AI* — this WhatsApp AI agent
+│ ❐➻ *BeraHost* — bot & web hosting
+│ ❐➻ *Cinemax* — movies, series & live TV
+│ ❐➻ *BeraChat* — messaging app
+│
+│ Building real technology and owning
+│ the infrastructure behind it.
+╰──────────⊷`;
+}
+
+function buildSupportText() {
+  const prefix = commandPlugins.getPrefix() || '';
+  return `╭─〘 *𝐒𝐔𝐏𝐏𝐎𝐑𝐓* 〙
+│ ❐➻ Type \`menu\` for the main menu
+│ ❐➻ Type \`normal menu\` for all commands
+│ ❐➻ Type \`bera <message>\` to chat with AI
+│ ❐➻ Type \`agent <task>\` to run a task
+│ ❐➻ Type \`ping\` to check the bot is online
+│
+│ *Need the owner?*
+│ Message Bruce Bera (@call_me_bera)
+│ on WhatsApp, or open an issue at
+│ github.com/bera-tech-ai
+│
+│ Prefix: ${prefix || 'none — just type the command'}
+╰──────────⊷`;
+}
+
+function buildCapabilitiesText() {
+  return `╭─〘 *𝐀𝐆𝐄𝐍𝐓 𝐁𝐄𝐑𝐀* 〙
+│ ❐➻ Build, edit & deploy projects
+│ ❐➻ GitHub + BeraHost deployment
+│ ❐➻ Scheduled group promo & broadcasts
+│ ❐➻ Reminders and cron jobs
+│ ❐➻ Group management & tagging
+│ ❐➻ Send/forward messages (with confirm)
+│ ❐➻ Status view, like & post
+│ ❐➻ ChatBera replies & voice notes
+│ ❐➻ Media download, play, video, lyrics
+│ ❐➻ Image generation & editing
+│ ❐➻ Search, news, weather, screenshot
+│ ❐➻ Files, documents & code help
+│ ❐➻ Settings, backup & member lookup
+│
+│ Just tell me naturally, e.g.
+│ \`bera build me a portfolio website\`
 ╰──────────⊷`;
 }
 
@@ -1761,6 +1820,9 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         // daily question removed
         // group challenge removed
         if (/^normal\s+menu$/i.test(t)) return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
+        if (/^(?:bot info|about bera|about)$/i.test(t)) return sendText(jid, buildAboutText(), { buttons: MAIN_MENU_BUTTONS });
+        if (/^(?:support|help support)$/i.test(t)) return sendText(jid, buildSupportText(), { buttons: MAIN_MENU_BUTTONS });
+        if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(t)) return sendText(jid, buildCapabilitiesText(), { buttons: MAIN_MENU_BUTTONS });
         if (/^(?:help|menu|commands|bot commands)$/i.test(t)) return sendText(jid, buildMenuText(senderIsOwner), { buttons: MAIN_MENU_BUTTONS });
         const statusAlias = t.match(/^(?:\/|!)?(up|ping|ping2|uptime|alive|test)$/i);
         if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt));
@@ -2004,6 +2066,15 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
       // --- 3. tiny built-ins that don't need the model ---
       if (/^normal\s+menu$/i.test(commandPlugins.parseCommand(cleanText.trim()).text)) {
         return sendCommandText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
+      }
+      if (/^(?:bot info|about bera|about)$/i.test(cleanText.trim())) {
+        return sendText(jid, buildAboutText(), { buttons: MAIN_MENU_BUTTONS });
+      }
+      if (/^(?:support|help support)$/i.test(cleanText.trim())) {
+        return sendText(jid, buildSupportText(), { buttons: MAIN_MENU_BUTTONS });
+      }
+      if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(cleanText.trim())) {
+        return sendText(jid, buildCapabilitiesText(), { buttons: MAIN_MENU_BUTTONS });
       }
       if (/^(?:help|menu|commands|bot commands)$/i.test(cleanText.trim())) {
         return sendText(jid, buildMenuText(senderIsOwner), { buttons: MAIN_MENU_BUTTONS });
@@ -2973,4 +3044,4 @@ User language preference: ${userLang}. Reply in that language when reasonable.`)
   return { handleIncoming };
 }
 
-module.exports = { makeRouter, buildMenuText, buildNormalMenuText };
+module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildAboutText, buildSupportText, buildCapabilitiesText };
