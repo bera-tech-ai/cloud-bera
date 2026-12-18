@@ -9,7 +9,7 @@ const axios = require('axios');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const jsQR = require('jsqr');
-const sharp = require('sharp');
+const { loadSharp } = require('../utils/optionalSharp');
 const commandPrefix = require('./commandPrefix');
 const tts = require('../features').tts;
 
@@ -251,7 +251,7 @@ async function handleReadQr(ctx, imageBuffer) {
     return { handled: true, text: 'Reply to an image with `readqr` and I will decode its QR code.' };
   }
   try {
-    const { data, info } = await sharp(imageBuffer)
+    const { data, info } = await loadSharp()(imageBuffer)
       .rotate()
       .resize({ width: 2200, withoutEnlargement: true })
       .ensureAlpha()
@@ -333,7 +333,7 @@ async function handleStickerToImage(ctx, stickerBuffer) {
     return { handled: true, text: 'Reply to a sticker with `toimg` or `toimage`.' };
   }
   try {
-    const image = await sharp(stickerBuffer).png().toBuffer();
+    const image = await loadSharp()(stickerBuffer).png().toBuffer();
     await ctx.sock.sendMessage(ctx.chatId, { image, mimetype: 'image/png', caption: '🖼️ Sticker converted to image.' });
     return { handled: true, text: null };
   } catch (error) {
