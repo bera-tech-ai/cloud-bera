@@ -375,6 +375,10 @@ function helpMore() {
 
 async function route(ctx, input) {
   const { parsed, name, tail } = parse(input);
+  // Only recognised commands may claim the message. Normal chat (greetings,
+  // ChatBera conversation) must fall through to ChatBera/AI, not get a
+  // prefix error from a plugin that does not own the text.
+  if (!isCommand(input)) return { handled: false };
   if (commandPrefix.needsPrefix(parsed)) {
     return { handled: true, text: `This command needs the configured prefix. Try: \`${parsed.prefix}${parsed.text}\`` };
   }
