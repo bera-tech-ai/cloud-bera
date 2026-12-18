@@ -39,8 +39,20 @@ function parseCommand(input) {
   return { text: raw, hadPrefix: false, prefix };
 }
 
+// Core navigation / button actions always work, with or without the configured
+// prefix. Buttons send these exact texts (e.g. 'Main menu', 'Support'), so
+// gating them behind the prefix breaks every button tap.
+const PREFIX_EXEMPT_EXACT = new Set([
+  'menu', 'main menu', 'normal menu', 'all commands', 'commands', 'bot commands',
+  'help', 'support', 'help support', 'about', 'about bera', 'bot info',
+  'capabilities', 'agent capabilities', 'what can you do',
+  'ping', 'ping2', 'up', 'alive', 'uptime', 'test',
+]);
+
 function isPrefixExempt(commandText) {
-  return /^(?:setprefix(?:\s|$)|owner\s+(?:menu|help|commands)(?:\s|$)|group\s+(?:menu|help|commands)(?:\s|$))/i.test(String(commandText || '').trim());
+  const text = String(commandText || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (PREFIX_EXEMPT_EXACT.has(text)) return true;
+  return /^(?:setprefix(?:\s|$)|owner\s+(?:menu|help|commands)(?:\s|$)|group\s+(?:menu|help|commands)(?:\s|$))/i.test(text);
 }
 
 function needsPrefix(parsed) {
