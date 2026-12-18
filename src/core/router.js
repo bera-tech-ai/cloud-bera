@@ -205,16 +205,7 @@ const CORE_NORMAL_MENU_SECTIONS = [
   { title: 'Utilities', commands: ['usage', 'ctx', 'compact', 'forget me', 'reset memory', 'help more', 'check link', 'digest now', 'quote', 'getdp', 'callad', 'donate', 'support', 'setprefix'] },
 ];
 const EXACT_CORE_COMMANDS = new Set(CORE_NORMAL_MENU_SECTIONS[0].commands);
-const MAIN_MENU_BUTTONS = [
-  { id: 'menu:commands', displayText: 'All commands' },
-  { id: 'menu:about', displayText: 'About Bera' },
-  { id: 'menu:support', displayText: 'Support' },
-];
-const COMMAND_REPLY_BUTTONS = [
-  { id: 'nav:menu', displayText: 'Main menu' },
-  { id: 'nav:commands', displayText: 'All commands' },
-  { id: 'nav:support', displayText: 'Support' },
-];
+// No button menu (Bera direction): premium card text replies only.
 const MAIN_MENU_BUTTON_ACTIONS = new Map([
   ['menu:commands', 'normal menu'],
   ['menu:about', 'bot info'],
@@ -443,10 +434,8 @@ function makeRouter({ sock, aiClient, senderName, stop }) {
   }
 
   async function sendCommandText(jid, text, opts = {}) {
-    return sendText(jid, messageLayout.commandResponse(text), {
-      ...opts,
-      buttons: opts.buttons || COMMAND_REPLY_BUTTONS,
-    });
+    const { buttons: _buttons, ...rest } = opts;
+    return sendText(jid, messageLayout.commandResponse(text), rest);
   }
 
   async function sendGameResult(jid, result, opts = {}) {
@@ -561,14 +550,10 @@ function makeRouter({ sock, aiClient, senderName, stop }) {
   }
 
 async function handleIncoming(msg) {
-    let commandReplyButtonsEnabled = false;
-    const sendText = (target, body, opts = {}) => sendTrackedText(
-      target,
-      body,
-      commandReplyButtonsEnabled
-        ? { ...opts, buttons: opts.buttons || COMMAND_REPLY_BUTTONS }
-        : opts,
-    );
+    const sendText = (target, body, opts = {}) => {
+      const { buttons: _buttons, ...rest } = opts;
+      return sendTrackedText(target, body, rest);
+    };
     const commandStartedAt = process.hrtime.bigint();
     // Rate-limit owner error DMs (same signature at most once per 2 min)
     if (!handleIncoming._errCooldown) handleIncoming._errBag = new Map();
@@ -745,8 +730,6 @@ async function handleIncoming(msg) {
       explicitCall, isAddressed, isBareCall, knownBot, botSignature,
       levelNoticeTagsSelf,
     } = gate;
-    commandReplyButtonsEnabled = commandPlugins.isExplicitCommand(cleanText)
-      || isCoreMenuCommand(cleanText);
 
     // Mass-tag announcements from ordinary members are not calls, even if Bera's
     // LID is in the recipient list. Drop them before any AI/tool path sees them.
@@ -1835,10 +1818,10 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         // daily question removed
         // group challenge removed
         if (/^(?:normal\s+menu|all\s+commands)$/i.test(t)) return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
-        if (/^(?:bot info|about bera|about)$/i.test(t)) return sendText(jid, buildAboutText(), { buttons: MAIN_MENU_BUTTONS });
-        if (/^(?:support|help support)$/i.test(t)) return sendText(jid, buildSupportText(), { buttons: MAIN_MENU_BUTTONS });
-        if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(t)) return sendText(jid, buildCapabilitiesText(), { buttons: MAIN_MENU_BUTTONS });
-        if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(t)) return sendText(jid, buildMenuText(senderIsOwner), { buttons: MAIN_MENU_BUTTONS });
+        if (/^(?:bot info|about bera|about)$/i.test(t)) return sendText(jid, buildAboutText());
+        if (/^(?:support|help support)$/i.test(t)) return sendText(jid, buildSupportText());
+        if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(t)) return sendText(jid, buildCapabilitiesText());
+        if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(t)) return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
         const statusAlias = t.match(/^(?:\/|!)?(up|ping|ping2|uptime|alive|test)$/i);
         if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt));
 
@@ -2084,16 +2067,16 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         return sendCommandText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
       }
       if (/^(?:bot info|about bera|about)$/i.test(coreText)) {
-        return sendText(jid, buildAboutText(), { buttons: MAIN_MENU_BUTTONS });
+        return sendText(jid, buildAboutText());
       }
       if (/^(?:support|help support)$/i.test(coreText)) {
-        return sendText(jid, buildSupportText(), { buttons: MAIN_MENU_BUTTONS });
+        return sendText(jid, buildSupportText());
       }
       if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(coreText)) {
-        return sendText(jid, buildCapabilitiesText(), { buttons: MAIN_MENU_BUTTONS });
+        return sendText(jid, buildCapabilitiesText());
       }
       if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(coreText)) {
-        return sendText(jid, buildMenuText(senderIsOwner), { buttons: MAIN_MENU_BUTTONS });
+        return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
       }
 
       if (/^(?:\/ctx|ctx|usage|token\s*usage)$/i.test(cleanText.trim())) {
