@@ -43,19 +43,22 @@ let lastPairingCode = null;
 let cachedVersion = null;
 /** Set while the process is shutting down — suppress reconnect timers. */
 let shuttingDown = false;
+let pendingCredsSave = Promise.resolve();
+let selectedSessionDir;
 
-function closeActiveSocket() {
+async function closeActiveSocket() {
   const sock = activeSocket;
   activeSocket = null;
-  if (!sock) return Promise.resolve();
-  try {
-    if (sock.__keepAliveTimer) { clearInterval(sock.__keepAliveTimer); sock.__keepAliveTimer = null; }
-    if (sock.__pingTimer) { clearInterval(sock.__pingTimer); sock.__pingTimer = null; }
-  } catch {}
-  try {
-    const r = typeof sock.end === 'function' ? sock.end() : null;
-    return Promise.resolve(r).catch(() => {});
-  } catch { return Promise.resolve(); }
+  if (sock) {
+    clearInterval(sock.__keepAliveTimer);
+    clearInterval(sock.__pingTimer);
+    try {
+      await sock.end();
+    } catch (error) {
+      logger.warn({ err: error.message }, 'could not close WhatsApp socket');
+    }
+  }
+  await pendingCredsSave;
 }
 
 function beginShutdown() {
@@ -70,10 +73,39 @@ const PAIRING_GRACE_MS = Number(process.env.PAIRING_GRACE_MS || 180000);
 /** Connect timeout while waiting for pairing — give WhatsApp more time. */
 const PAIRING_CONNECT_TIMEOUT_MS = Number(process.env.PAIRING_CONNECT_TIMEOUT_MS || 120000);
 
+function hasLinkedCredentials(creds) {
+  // Match Baileys' login check. A pending pairing can have a device ID
+  // without the registration or account data needed to log in.
+  return Boolean(creds?.me?.id && (creds.registered || creds.account));
+}
+
 function sessionsDir() {
-  // Repo-relative, not cwd-relative: PM2 may be started from any directory,
-  // and a wrong cwd used to create a fresh empty sessions/ and lose the real one.
-  return path.join(__dirname, '..', '..', 'sessions');
+  if (selectedSessionDir) return selectedSessionDir;
+  if (process.env.BERA_SESSION_DIR) {
+    selectedSessionDir = path.resolve(process.env.BERA_SESSION_DIR);
+    return selectedSessionDir;
+  }
+
+  const root = path.join(__dirname, '..', '..');
+  const current = path.join(root, 'session');
+  const previous = path.join(root, 'sessions');
+  let existingDir;
+  // Keep the directory used by older v3 installs if both can log in.
+  for (const dir of [previous, current]) {
+    const file = path.join(dir, 'creds.json');
+    if (!fs.existsSync(file)) continue;
+    existingDir ??= dir;
+    try {
+      if (hasLinkedCredentials(JSON.parse(fs.readFileSync(file, 'utf8')))) {
+        selectedSessionDir = dir;
+        return selectedSessionDir;
+      }
+    } catch (error) {
+      logger.warn({ dir, err: error.message }, 'could not read saved WhatsApp credentials');
+    }
+  }
+  selectedSessionDir = existingDir || current;
+  return selectedSessionDir;
 }
 
 function normalizedPhoneNumber(value) {
@@ -82,7 +114,7 @@ function normalizedPhoneNumber(value) {
 }
 
 async function ensurePairingNumber(creds) {
-  if (creds?.registered) return;
+  if (hasLinkedCredentials(creds)) return;
 
   const configuredPhone = normalizedPhoneNumber(config.whatsapp.pairingNumber);
   if (configuredPhone) {
@@ -138,7 +170,7 @@ function archiveDeadSession(reason) {
   } catch (e) {
     // Never delete the session as a fallback: a failed rename must not
     // destroy creds that a retry could still use.
-    logger.error({ reason, err: e.message }, 'Could not archive dead session — keeping sessions/ intact');
+    logger.error({ reason, err: e.message }, 'Could not archive dead session — keeping credentials intact');
     return false;
   }
 }
@@ -163,7 +195,7 @@ async function requestPairing(sock) {
     pairingInFlight = false;
     return;
   }
-  if (sock?.authState?.creds?.registered) return;
+  if (hasLinkedCredentials(sock?.authState?.creds)) return;
 
   pairingInFlight = true;
   const phone = String(config.whatsapp.pairingNumber).replace(/\D/g, '');
@@ -178,7 +210,7 @@ async function requestPairing(sock) {
       // Small delay so the socket is fully ready (Baileys pair-device stanza).
       await new Promise((r) => setTimeout(r, attempt === 1 ? 2000 : 3000));
       if (!sock || sock.ws?.readyState === 3) break;
-      if (sock.authState?.creds?.registered) {
+      if (hasLinkedCredentials(sock.authState?.creds)) {
         pairingInFlight = false;
         return;
       }
@@ -237,6 +269,24 @@ async function resolveVersion() {
   }
 }
 
+function scheduleReconnect(onSocket, delay) {
+  if (shuttingDown || reconnectTimer) return;
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    try {
+      await connect(onSocket);
+    } catch (error) {
+      logger.error({ err: error.message }, 'WhatsApp reconnect failed');
+      scheduleReconnect(onSocket, nextReconnectDelay());
+    }
+  }, delay);
+}
+
+function nextReconnectDelay() {
+  reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
+  return Math.min(3000 * Math.pow(2, reconnectAttempts - 1), 90000);
+}
+
 async function connect(onSocket) {
   if (shuttingDown) return activeSocket;
   if (activeSocket && activeSocket.ws?.readyState === 1) return activeSocket;
@@ -244,15 +294,18 @@ async function connect(onSocket) {
   connectInProgress = true;
 
   try {
+    await pendingCredsSave;
+    if (shuttingDown) return;
     const dir = sessionsDir();
     fs.mkdirSync(dir, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(dir);
-    logger.info({ sessionsDir: dir, registered: !!state.creds?.registered, cwd: process.cwd() }, 'WhatsApp session loaded');
+    logger.info({ sessionsDir: dir, registered: hasLinkedCredentials(state.creds), cwd: process.cwd() }, 'WhatsApp session loaded');
     await ensurePairingNumber(state.creds);
 
     const baileysLogger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'silent' });
-    const needsPairing = !state.creds?.registered;
+    const needsPairing = !hasLinkedCredentials(state.creds);
     const version = await resolveVersion();
+    if (shuttingDown) return;
 
     const sock = makeWASocket({
       ...(version ? { version } : {}),
@@ -287,21 +340,26 @@ async function connect(onSocket) {
 
     // Only reset pairing flags when we truly have no session (fresh start).
     // Do NOT reset if we are still inside the grace window from a previous code.
-    if (!sock.authState.creds.registered && !isInPairingGrace()) {
+    if (needsPairing && !isInPairingGrace()) {
       pairingRequested = false;
     }
 
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', () => {
+      pendingCredsSave = pendingCredsSave.then(saveCreds).catch((error) => {
+        logger.error({ err: error.message }, 'could not save WhatsApp credentials');
+      });
+    });
     sock.ev.on('messages.upsert', ({ messages }) => {
       for (const m of messages || []) rememberMessage(m);
     });
 
-    sock.ev.on('connection.update', (update) => {
+    sock.ev.on('connection.update', async (update) => {
+      if (shuttingDown || activeSocket !== sock) return;
       const { connection, lastDisconnect, qr } = update;
 
       // Request pairing code when the `qr` event fires (readiness signal) or as a
       // fallback when connecting/open without a registered session.
-      if (!sock.authState.creds.registered) {
+      if (connection !== 'close' && !hasLinkedCredentials(sock.authState.creds)) {
         if (qr) {
           requestPairing(sock).catch(() => {});
         } else if ((connection === 'connecting' || connection === 'open') && !pairingRequested && !pairingInFlight) {
@@ -358,8 +416,6 @@ async function connect(onSocket) {
           }, PING_INTERVAL_MS);
         } catch {}
       } else if (connection === 'close') {
-        if (shuttingDown) return;
-        if (activeSocket && activeSocket !== sock) return;
         activeSocket = null;
         try {
           if (sock.__keepAliveTimer) { clearInterval(sock.__keepAliveTimer); sock.__keepAliveTimer = null; }
@@ -386,36 +442,28 @@ async function connect(onSocket) {
         // If we already gave the user a code and they haven't finished linking yet,
         // do NOT clear the session and do NOT request a brand-new code immediately.
         // Just wait a bit and reconnect while keeping the same code state.
-        if (isInPairingGrace() && !loggedOut) {
+        if (isInPairingGrace() && !loggedOut && !restartRequired) {
           const remaining = Math.max(5000, PAIRING_GRACE_MS - (Date.now() - pairingCodeIssuedAt));
           const delay = Math.min(remaining, timedOut ? 15000 : 10000);
           logger.info(
             { delayMs: delay, code: lastPairingCode },
             'still in pairing grace — reconnecting slowly, SAME code stays valid. Enter it on your phone now.'
           );
-          if (!reconnectTimer) {
-            reconnectTimer = setTimeout(async () => {
-              reconnectTimer = null;
-              try { await connect(onSocket); } catch (e) { logger.error({ err: e.message }, 'grace reconnect failed'); }
-            }, delay);
-          }
+          scheduleReconnect(onSocket, delay);
           return;
         }
 
         const clearOnLogout = process.env.CLEAR_SESSION_ON_LOGOUT !== 'false';
         if (loggedOut && clearOnLogout) {
           logger.error({ statusCode }, 'WhatsApp session logged out (401). Archiving sessions so a NEW pairing code can be issued on next connect.');
+          await pendingCredsSave;
+          if (shuttingDown) return;
           archiveDeadSession(`logout_${statusCode || '401'}`);
           pairingRequested = false;
           pairingCodeIssuedAt = 0;
           lastPairingCode = null;
           reconnectAttempts = 0;
-          if (!reconnectTimer) {
-            reconnectTimer = setTimeout(async () => {
-              reconnectTimer = null;
-              try { await connect(onSocket); } catch (e) { logger.error({ err: e.message }, 're-pair connect failed'); }
-            }, 5000);
-          }
+          scheduleReconnect(onSocket, 5000);
           return;
         }
 
@@ -424,37 +472,20 @@ async function connect(onSocket) {
 
         if (/conflict/i.test(errMsg) || statusCode === DisconnectReason.connectionReplaced) {
           logger.warn('Session conflict/replaced — wait 45s (stop other bot instances / WhatsApp Web using this number).');
-          if (!reconnectTimer) {
-            reconnectTimer = setTimeout(async () => {
-              reconnectTimer = null;
-              try { await connect(onSocket); } catch (e) { logger.error({ err: e.message }, 'conflict reconnect failed'); }
-            }, 45000);
-          }
+          scheduleReconnect(onSocket, 45000);
           return;
         }
 
         // Restart required (515): reconnect immediately as Baileys expects.
         if (restartRequired) {
           logger.info('Restart required by WhatsApp — reconnecting now.');
-          if (!reconnectTimer) {
-            reconnectTimer = setTimeout(async () => {
-              reconnectTimer = null;
-              try { await connect(onSocket); } catch (e) { logger.error({ err: e.message }, 'restart reconnect failed'); }
-            }, 1500);
-          }
+          scheduleReconnect(onSocket, 1500);
           return;
         }
 
-        // Normal reconnect (not in pairing grace).
-        if (!reconnectTimer) {
-          reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
-          const delay = Math.min(3000 * Math.pow(2, reconnectAttempts - 1), 90000);
-          logger.info(`reconnecting in ${delay / 1000}s (attempt ${reconnectAttempts})...`);
-          reconnectTimer = setTimeout(async () => {
-            reconnectTimer = null;
-            try { await connect(onSocket); } catch (e) { logger.error({ err: e.message }, 'reconnect failed'); }
-          }, delay);
-        }
+        const delay = nextReconnectDelay();
+        logger.info(`reconnecting in ${delay / 1000}s (attempt ${reconnectAttempts})...`);
+        scheduleReconnect(onSocket, delay);
       }
     });
 

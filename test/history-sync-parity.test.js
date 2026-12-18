@@ -18,8 +18,8 @@ const pkg = JSON.parse(fs.readFileSync(
 // (lordeagle-tech/ainick), connection part only. Ainick runs the
 // @lordeagle21/baileys fork WITH shouldSyncHistoryMessage: () => false
 // and works, so parity is now with ainick, not bera-ai.
-test('proven ainick versions pinned: baileys fork 4.0.2 + libsignal 6.0.0', () => {
-    assert.equal(pkg.dependencies['@lordeagle21/baileys'], '4.0.2')
+test('Baileys fork 5.0.1 and libsignal 6.0.0 are pinned', () => {
+    assert.equal(pkg.dependencies['@lordeagle21/baileys'], '5.0.1')
     assert.equal(pkg.dependencies['libsignal'], '6.0.0')
     assert.equal(pkg.overrides['libsignal'], '6.0.0')
     assert.equal(pkg.overrides['sharp'], '$sharp')

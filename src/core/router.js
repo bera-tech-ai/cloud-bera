@@ -402,7 +402,7 @@ function stripBotAddress(text, botNameList) {
   return cleanText.replace(/^@\d{6,}\s*/g, '').trim();
 }
 
-function makeRouter({ sock, aiClient, senderName }) {
+function makeRouter({ sock, aiClient, senderName, stop }) {
   const sender = require('../whatsapp/sender').makeSender(sock);
   const rawSendText = sender.sendText;
   const { sendAudio, sendFile, sendSticker, sendImage, sendVideo, typing, deleteMessage } = sender;
@@ -1672,6 +1672,7 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
           const sent = await sendText(jid, pluginResult.text);
           if (pluginResult.restartAfterReply) {
             setTimeout(() => {
+              if (stop) return stop('owner restart');
               flushAllSync();
               logger.info('Owner requested restart; exiting for supervisor restart.');
               process.exit(0);
@@ -1679,6 +1680,7 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
           }
           if (pluginResult.shutdownAfterReply) {
             setTimeout(() => {
+              if (stop) return stop('owner shutdown');
               flushAllSync();
               logger.info('Owner requested shutdown; exiting.');
               process.exit(0);

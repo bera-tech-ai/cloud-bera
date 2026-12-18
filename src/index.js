@@ -208,7 +208,7 @@ async function main() {
       } catch {}
     });
 
-    const router = makeRouter({ sock, aiClient, senderName });
+    const router = makeRouter({ sock, aiClient, senderName, stop: stopBot });
     reminders.startScheduler(sock);
     beraScheduler.startLoops(sock); // promo/reminders restart resume
     // Durable, opt-in status/reminder follow-ups created by the agent.  This keeps
@@ -412,19 +412,22 @@ main().catch((e) => {
   if (!shuttingDown) process.exit(1);
 });
 
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, async () => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    logger.info(`Received ${sig}, closing WhatsApp, flushing data and exiting...`);
-    try {
-      beginShutdown();
-      await Promise.race([
-        closeActiveSocket(),
-        new Promise((r) => setTimeout(r, 5000)),
-      ]);
-    } catch {}
-    try { flushAllSync(); } catch {}
-    process.exit(0);
-  });
+async function stopBot(reason) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ reason }, 'closing WhatsApp and saving data before exit');
+  beginShutdown();
+  await Promise.race([
+    closeActiveSocket(),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ]);
+  try { flushAllSync(); } catch {}
+  process.exit(0);
 }
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => stopBot(signal));
+}
+process.on('message', (message) => {
+  if (message === 'shutdown') stopBot('supervisor shutdown');
+});

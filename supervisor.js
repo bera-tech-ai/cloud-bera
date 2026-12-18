@@ -23,10 +23,10 @@ function start(delayOverride = null) {
   setTimeout(() => {
     if (stopping) return;
     child = spawn(process.execPath, ['src/index.js'], {
-      // Pin the child to the repo root, not PM2's cwd, so sessions/ and
+      // Pin the child to the repo root so session files and
       // .env are always found in the same place.
       cwd: __dirname,
-      stdio: 'inherit',
+      stdio: process.platform === 'win32' ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
       env: { ...process.env, NICK_AI_SUPERVISED: '1' },
     });
     child.on('exit', (code, signal) => {
@@ -53,11 +53,18 @@ for (const sig of ['SIGINT','SIGTERM']) process.on(sig, () => {
   let exited = false;
   const done = () => { if (!exited) { exited = true; process.exit(0); } };
   child.once('exit', done);
-  try { child.kill(sig); } catch {}
+  // Windows terminates the child immediately when sent a Unix-style signal.
+  if (child.connected) {
+    child.send('shutdown', (error) => {
+      if (error) console.error('[Bera AI supervisor] shutdown message failed:', error.message);
+    });
+  } else {
+    try { child.kill(sig); } catch {}
+  }
   setTimeout(() => {
     if (!exited) { try { child.kill('SIGKILL'); } catch {} }
     // Give SIGKILL a moment, then exit regardless.
     setTimeout(done, 1000);
-  }, 5000);
+  }, 7000);
 });
 start();
