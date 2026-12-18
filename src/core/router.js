@@ -223,6 +223,19 @@ const MAIN_MENU_BUTTON_ACTIONS = new Map([
   ['nav:commands', 'normal menu'],
   ['nav:support', 'support'],
 ]);
+// Fallback when WhatsApp returns only the button display text (no/unknown id).
+const BUTTON_DISPLAY_ACTIONS = new Map([
+  ['main menu', 'menu'],
+  ['all commands', 'normal menu'],
+  ['about bera', 'bot info'],
+  ['support', 'support'],
+]);
+function resolveButtonAction(buttonReply) {
+  if (!buttonReply) return null;
+  return MAIN_MENU_BUTTON_ACTIONS.get(buttonReply.id)
+    || BUTTON_DISPLAY_ACTIONS.get(String(buttonReply.displayText || '').trim().toLowerCase())
+    || null;
+}
 
 function isCoreMenuCommand(input) {
   const text = String(input || '').trim().toLowerCase();
@@ -698,7 +711,7 @@ async function handleIncoming(msg) {
       return;
     }
     const buttonReply = getButtonReplyInfo(unwrappedMt);
-    const buttonAction = MAIN_MENU_BUTTON_ACTIONS.get(buttonReply?.id);
+    const buttonAction = resolveButtonAction(buttonReply);
     const mt = buttonAction ? { ...unwrappedMt, conversation: buttonAction } : unwrappedMt;
 
     const botNameList = (config.behavior && config.behavior.botNames) || ['broken'];
@@ -1821,11 +1834,11 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         }
         // daily question removed
         // group challenge removed
-        if (/^normal\s+menu$/i.test(t)) return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
+        if (/^(?:normal\s+menu|all\s+commands)$/i.test(t)) return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
         if (/^(?:bot info|about bera|about)$/i.test(t)) return sendText(jid, buildAboutText(), { buttons: MAIN_MENU_BUTTONS });
         if (/^(?:support|help support)$/i.test(t)) return sendText(jid, buildSupportText(), { buttons: MAIN_MENU_BUTTONS });
         if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(t)) return sendText(jid, buildCapabilitiesText(), { buttons: MAIN_MENU_BUTTONS });
-        if (/^(?:help|menu|commands|bot commands)$/i.test(t)) return sendText(jid, buildMenuText(senderIsOwner), { buttons: MAIN_MENU_BUTTONS });
+        if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(t)) return sendText(jid, buildMenuText(senderIsOwner), { buttons: MAIN_MENU_BUTTONS });
         const statusAlias = t.match(/^(?:\/|!)?(up|ping|ping2|uptime|alive|test)$/i);
         if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt));
 
@@ -2066,19 +2079,20 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
 
     try {
       // --- 3. tiny built-ins that don't need the model ---
-      if (/^normal\s+menu$/i.test(commandPlugins.parseCommand(cleanText.trim()).text)) {
+      const coreText = commandPlugins.parseCommand(cleanText.trim()).text.trim();
+      if (/^(?:normal\s+menu|all\s+commands)$/i.test(coreText)) {
         return sendCommandText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
       }
-      if (/^(?:bot info|about bera|about)$/i.test(cleanText.trim())) {
+      if (/^(?:bot info|about bera|about)$/i.test(coreText)) {
         return sendText(jid, buildAboutText(), { buttons: MAIN_MENU_BUTTONS });
       }
-      if (/^(?:support|help support)$/i.test(cleanText.trim())) {
+      if (/^(?:support|help support)$/i.test(coreText)) {
         return sendText(jid, buildSupportText(), { buttons: MAIN_MENU_BUTTONS });
       }
-      if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(cleanText.trim())) {
+      if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(coreText)) {
         return sendText(jid, buildCapabilitiesText(), { buttons: MAIN_MENU_BUTTONS });
       }
-      if (/^(?:help|menu|commands|bot commands)$/i.test(cleanText.trim())) {
+      if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(coreText)) {
         return sendText(jid, buildMenuText(senderIsOwner), { buttons: MAIN_MENU_BUTTONS });
       }
 
@@ -3046,4 +3060,4 @@ User language preference: ${userLang}. Reply in that language when reasonable.`)
   return { handleIncoming };
 }
 
-module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildAboutText, buildSupportText, buildCapabilitiesText };
+module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction };
