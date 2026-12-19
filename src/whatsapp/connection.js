@@ -289,8 +289,7 @@ function nextReconnectDelay() {
 
 async function connect(onSocket) {
   if (shuttingDown) return activeSocket;
-  if (activeSocket && activeSocket.ws?.readyState === 1) return activeSocket;
-  if (connectInProgress) return activeSocket;
+  if (activeSocket || connectInProgress) return activeSocket;
   connectInProgress = true;
 
   try {
@@ -494,7 +493,13 @@ async function connect(onSocket) {
     }
 
     activeSocket = sock;
-    onSocket(sock);
+    try {
+      onSocket(sock);
+    } catch (error) {
+      // A socket without its application listeners cannot serve commands.
+      await closeActiveSocket();
+      throw error;
+    }
     return sock;
   } finally {
     connectInProgress = false;
@@ -515,4 +520,4 @@ function getRememberedMessages(chatId) {
   return out.sort((a, b) => Number(b?.messageTimestamp || 0) - Number(a?.messageTimestamp || 0));
 }
 
-module.exports = { connect, rememberMessage, getRememberedMessage, getRememberedMessages, archiveDeadSession, closeActiveSocket, beginShutdown };
+module.exports = { connect, rememberMessage, getRememberedMessage, getRememberedMessages, archiveDeadSession, closeActiveSocket, beginShutdown, isActiveSocket: (sock) => activeSocket === sock && !shuttingDown };

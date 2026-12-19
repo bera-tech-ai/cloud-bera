@@ -36,6 +36,10 @@ function parseCommand(input) {
   if (prefix && raw.startsWith(prefix)) {
     return { text: raw.slice(prefix.length).trimStart(), hadPrefix: true, prefix };
   }
+  // Keep the old health and menu shortcuts usable when no custom prefix is set.
+  if (!prefix && /^[.!/](?:up|ping|ping2|uptime|alive|test|menu|help|commands|normal menu)$/i.test(raw)) {
+    return { text: raw.slice(1), hadPrefix: true, prefix };
+  }
   return { text: raw, hadPrefix: false, prefix };
 }
 

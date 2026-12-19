@@ -60,24 +60,27 @@ const messageTimestampMs = (msg) => {
     return NaN
 }
 
-const isFreshAppendMessage = (msg, now = Date.now()) => {
+const isFreshAppendMessage = (msg, now = Date.now(), isCommand = false) => {
     const tsMs = messageTimestampMs(msg)
     if (!Number.isFinite(tsMs)) return false
     // A timestamp slightly in the future (clock skew) yields a negative
     // age and counts as fresh; anything older than the window does not.
-    const windowMs = isOwnerTriggerText(extractText(msg)) ? APPEND_TRIGGER_FRESH_MS : APPEND_FRESH_MS
-    return now - tsMs <= windowMs
+    const windowMs = isCommand || isOwnerTriggerText(extractText(msg)) ? APPEND_TRIGGER_FRESH_MS : APPEND_FRESH_MS
+    const age = now - tsMs
+    return age >= -APPEND_FRESH_MS && age <= windowMs
 }
 
 // Should this upsert message be handed to the Handler?
 //   'notify' → always (unchanged behaviour, every message in the batch).
-//   'append' → only a fresh fromMe message (the owner's own phone).
+//   'append' → fresh owner messages, plus recent recognized commands when
+//               the caller opts in with a command match.
 //   anything else ('prepend', history notifications, …) → never.
-const shouldProcessUpsertMessage = (type, msg, now = Date.now()) => {
+const shouldProcessUpsertMessage = (type, msg, now = Date.now(), isCommand = false) => {
     if (type === 'notify') return true
     if (type !== 'append') return false
-    if (msg?.key?.fromMe !== true) return false
-    return isFreshAppendMessage(msg, now)
+    if (msg?.key?.fromMe === true) return isFreshAppendMessage(msg, now, isCommand)
+    const age = now - messageTimestampMs(msg)
+    return isCommand && age >= -APPEND_FRESH_MS && age <= APPEND_FRESH_MS
 }
 
 module.exports = { shouldProcessUpsertMessage, isFreshAppendMessage, extractText, isOwnerTriggerText, APPEND_FRESH_MS, APPEND_TRIGGER_FRESH_MS }

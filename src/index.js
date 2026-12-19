@@ -17,10 +17,13 @@
   }
 })();
 
+const { proto } = require('@lordeagle21/baileys');
 const config = require('./config');
 const logger = require('./logger');
-const { connect, closeActiveSocket, beginShutdown } = require('./whatsapp/connection');
-const { makeRouter } = require('./core/router');
+const { connect, closeActiveSocket, beginShutdown, isActiveSocket } = require('./whatsapp/connection');
+const { makeUpsertGate } = require('./whatsapp/upsert');
+const { makeRouter, isCoreMenuCommand, stripBotAddress } = require('./core/router');
+const commandPlugins = require('./plugins');
 const groupCommands = require('./plugins/groupCommands');
 const reminders = require('./features').reminders;
 const birthdays = require('./features').birthdays;
@@ -39,32 +42,6 @@ const autoPresence = require('./features').autoPresence;
 const beraScheduler = require('./bera/scheduler');
 const chatbera = require('./bera/chatbera');
 const autoreply = require('./features').autoreply;
-
-function hasTextContent(message) {
-  let content = message;
-  for (let depth = 0; content && depth < 8; depth += 1) {
-    if (
-      typeof content.conversation === 'string'
-      || typeof content.extendedTextMessage?.text === 'string'
-      || ['imageMessage', 'videoMessage', 'documentMessage'].some(
-        (type) => typeof content[type]?.caption === 'string',
-      )
-      || typeof content.buttonsResponseMessage?.selectedDisplayText === 'string'
-      || typeof content.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson === 'string'
-      || typeof content.listResponseMessage?.title === 'string'
-      || typeof content.templateButtonReplyMessage?.selectedDisplayText === 'string'
-    ) return true;
-
-    content = content.ephemeralMessage?.message
-      || content.viewOnceMessage?.message
-      || content.viewOnceMessageV2?.message
-      || content.viewOnceMessageV2Extension?.message
-      || content.documentWithCaptionMessage?.message
-      || content.editedMessage?.message
-      || content.deviceSentMessage?.message;
-  }
-  return false;
-}
 
 /** Best-effort profile picture fetch — returns a URL or null (many users restrict this). */
 async function getProfilePic(sock, jid) {
@@ -151,6 +128,14 @@ async function main() {
   // missing pairing number or a transient version-fetch failure used to be
   // a fatal startup error, so the supervisor/PM2 restarted the process in
   // a loop and the bot never connected. Now it waits and retries.
+  const acceptUpsert = makeUpsertGate({
+    store: new Collection('incoming_messages', { recent: [] }),
+    isCommand: (text) => {
+      const clean = stripBotAddress(text, config.behavior?.botNames || ['bera', 'agent']);
+      const parsed = commandPlugins.parseCommand(clean);
+      return parsed.hadPrefix || isCoreMenuCommand(parsed.text) || commandPlugins.isExplicitCommand(clean);
+    },
+  });
   let connectAttempt = 0;
   while (!shuttingDown) {
     try {
@@ -210,107 +195,47 @@ async function main() {
     });
 
     const router = makeRouter({ sock, aiClient, senderName, stop: stopBot });
-    reminders.startScheduler(sock);
-    beraScheduler.startLoops(sock); // promo/reminders restart resume
-    // Durable, opt-in status/reminder follow-ups created by the agent.  This keeps
-    // promised feedback flowing even when the user does not send another message.
-    try { require('./features').axon_tools.startProactiveScheduler(sock); } catch (e) { logger.warn({ err: e.message }, 'proactive scheduler failed to start'); }
-    birthdays.startScheduler(sock);
-    // scheduledLeaderboard disabled (no games/levels/economy boards)
-
-    // Scheduled-message delivery: check every 15s and send any that are due.
-    const schedStore = new Collection('scheduled', { list: [] });
-    setInterval(async () => {
-      try {
-        const now = Date.now();
-        const list = schedStore.get('list', []);
-        const due = list.filter((x) => x.at <= now);
-        if (due.length) {
-          schedStore.set('list', list.filter((x) => x.at > now));
-          for (const item of due) {
-            try { await sock.sendMessage(item.chatId, { text: chatFont.apply(item.chatId, `⏰ Scheduled: ${item.text}`) }); } catch (e) { logger.warn({ err: e.message }, 'scheduled send failed'); }
-          }
-        }
-      } catch (e) { logger.warn({ err: e.message }, 'scheduled checker failed'); }
-    }, 15000);
-
+    let loggedInbound = false;
+    let loggedMissingBody = false;
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (type !== 'notify') return;
-      for (const msg of messages) {
+      for (const msg of messages || []) {
+        if (!isActiveSocket(sock)) return;
         try {
-          // Auto-read ALL chats: DMs and groups. No DM/group gate here.
-          // Exclude only status, newsletters, and protocol-ish messages
-          // (reactions / poll updates are not messages to mark read).
-          const remoteJid = String(msg.key?.remoteJid || '');
-          const isRealMessage = msg.key?.id
-            && !msg.key?.fromMe
-            && remoteJid !== 'status@broadcast'
-            && !remoteJid.endsWith('@newsletter')
-            && !msg.message?.protocolMessage
-            && !msg.message?.reactionMessage
-            && !msg.message?.pollUpdateMessage;
-          if (isRealMessage && autoPresence.isAutoReadEnabled()) {
-            // Group key shape: Baileys needs participant = the message author.
-            // key.participant is already normalised; fall back to
-            // participantPn/participantAlt only if it is missing.
-            const participant = msg.key.participant
-              || msg.key.participantPn || msg.key.participantAlt || undefined;
-            const key = { ...msg.key, participant };
-            if (typeof sock.sendReceipt === 'function') {
-              try {
-                // Force type 'read': Baileys' readMessages() downgrades to
-                // 'read-self' when the bot phone's read receipts are off,
-                // which the sender never sees.
-                await sock.sendReceipt(remoteJid, participant, [msg.key.id], 'read');
-              } catch (e) {
-                logger.warn({ err: e.message, id: msg.key.id, jid: remoteJid }, 'automatic read receipt failed');
-              }
-            } else if (typeof sock.readMessages === 'function') {
-              try {
-                await sock.readMessages([key]);
-              } catch (e) {
-                logger.warn({ err: e.message, id: msg.key.id }, 'automatic read receipt failed');
-              }
-            } else if (!sock.__nickAutoReadUnsupportedWarned) {
-              sock.__nickAutoReadUnsupportedWarned = true;
-              logger.warn('auto-read is enabled, but this WhatsApp client does not support readMessages');
+          const key = msg?.key;
+          const remoteJid = key?.remoteJid;
+          if (remoteJid === 'status@broadcast') {
+            if (type === 'notify' && !key.fromMe && (autoPresence.isStatusViewEnabled() || chatbera.get().statusLike)) {
+              void chatbera.handleStatus(sock, msg).catch((error) => logger.warn({ err: error.message }, 'status view failed'));
             }
+            continue;
           }
-          if (msg.key?.remoteJid === 'status@broadcast' && !msg.key.fromMe && (autoPresence.isStatusViewEnabled() || chatbera.get().statusLike)) { try { await chatbera.handleStatus(sock, msg); } catch {} if (false) {
-            // Force a proper 'read' receipt for the status author, same as
-            // auto-read: readMessages() downgrades to 'read-self' when the
-            // bot phone's read receipts are off, which the poster never sees.
-            const participant = msg.key.participant
-              || msg.key.participantPn || msg.key.participantAlt || undefined;
-            if (typeof sock.sendReceipt === 'function') {
-              try {
-                await sock.sendReceipt('status@broadcast', participant, [msg.key.id], 'read');
-              } catch (e) {
-                logger.warn({ err: e.message, id: msg.key.id }, 'automatic status view receipt failed');
-              }
-            } else if (typeof sock.readMessages === 'function') {
-              try {
-                await sock.readMessages([msg.key]);
-              } catch (e) {
-                logger.warn({ err: e.message, id: msg.key.id }, 'automatic status view receipt failed');
-              }
-            } else {
-              logger.warn('auto status view is enabled, but this WhatsApp client does not support readMessages');
-            }
-          } }
-          // --- anti-delete: capture/revoke run fire-and-forget so they never delay the
-          // actual command pipeline below ---
-          if (msg.message?.protocolMessage?.key?.id) {
-          } else {
+          if (remoteJid?.endsWith('@broadcast') || remoteJid?.endsWith('@newsletter')) continue;
+          if (key?.id && msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT && !loggedMissingBody) {
+            loggedMissingBody = true;
+            logger.warn({ type }, 'WhatsApp delivered an encrypted message without a readable payload');
           }
+          const incoming = acceptUpsert(type, msg);
+          if (!incoming) continue;
+
+          if (!loggedInbound) {
+            loggedInbound = true;
+            logger.info({ type, fromMe: !!key.fromMe, command: incoming.command }, 'first WhatsApp message accepted for routing');
+          }
+
+          const { content, command } = incoming;
+          if (!key.fromMe && !content.protocolMessage && !content.reactionMessage && !content.pollUpdateMessage
+            && autoPresence.isAutoReadEnabled()) {
+            const participant = key.participant || key.participantPn || key.participantAlt;
+            // Receipts are optional. A slow receipt must not block a command.
+            void Promise.resolve().then(() => typeof sock.sendReceipt === 'function'
+              ? sock.sendReceipt(remoteJid, participant, [key.id], 'read')
+              : sock.readMessages?.([{ ...key, participant }]))
+              .catch((error) => logger.warn({ err: error.message }, 'automatic read receipt failed'));
+          }
+
           // ChatBera: per-chat persona replies (group voice replies to anyone when enabled)
           try {
-            let cbMsg = msg.message;
-            for (let i = 0; cbMsg && i < 6; i++) {
-              const next = cbMsg.ephemeralMessage?.message || cbMsg.viewOnceMessage?.message || cbMsg.viewOnceMessageV2?.message || cbMsg.documentWithCaptionMessage?.message || cbMsg.editedMessage?.message;
-              if (!next || next === cbMsg) break;
-              cbMsg = next;
-            }
+            const cbMsg = content;
             let cbText = cbMsg?.conversation || cbMsg?.extendedTextMessage?.text || '';
             const cbVoiceNote = !!(cbMsg?.audioMessage || cbMsg?.ptvMessage);
             // Quoted reply to another user: carry quoted context so the
@@ -318,11 +243,11 @@ async function main() {
             const cbQuoted = cbMsg?.extendedTextMessage?.contextInfo?.quotedMessage;
             const cbQuotedText = String(cbQuoted?.conversation || cbQuoted?.extendedTextMessage?.text || cbQuoted?.imageMessage?.caption || cbQuoted?.videoMessage?.caption || '').trim();
             const cbGroup = remoteJid.endsWith('@g.us');
-            const agentClaimed = /^\s*(bera|agent)\b/i.test(cbText) || cbText.trim().startsWith('.');
+            const agentClaimed = command || /^\s*(?:bera|agent)\b/i.test(cbText) || cbText.trim().startsWith('.');
             // ChatBera on for this chat: normal messages (no prefix) go to
             // ChatBera, including the owner's own typed messages. Bot output
             // is tracked and never re-triggers a reply (loop guard).
-            const isBotMessage = !!msg.key?.fromMe && autoreply.isBotMessage(msg);
+            const isBotMessage = !!key.fromMe && (autoreply.isBotMessage(msg) || messageTracker.list(remoteJid).some(sentKey => sentKey.id === key.id));
             if ((cbText || cbVoiceNote) && chatbera.shouldReply({ chatId: remoteJid, isGroup: cbGroup, fromMe: !!msg.key?.fromMe, agentClaimed, allowOwn: true, isBotMessage })) {
               const sender = msg.key?.participant || remoteJid;
               if (!cbText && cbVoiceNote) {
@@ -346,10 +271,40 @@ async function main() {
             }
           } catch (e) { logger.warn({ err: e.message }, 'chatbera hook failed'); }
           await router.handleIncoming(msg);
-        } catch (e) {
-          logger.error({ err: e.message }, 'unhandled error in message handler');
+        } catch (error) {
+          logger.error({ err: error.message, type }, 'unhandled error in message handler');
         }
       }
+    });
+
+    for (const [name, start] of [
+      ['reminders', reminders.startScheduler],
+      ['Bera scheduler', beraScheduler.startLoops],
+      ['birthdays', birthdays.startScheduler],
+      ['proactive scheduler', (socket) => require('./features').axon_tools.startProactiveScheduler(socket)],
+    ]) {
+      try { start(sock); }
+      catch (error) { logger.warn({ err: error.message, name }, 'scheduler failed to start'); }
+    }
+
+    // Scheduled-message delivery: check every 15s and send any that are due.
+    const schedStore = new Collection('scheduled', { list: [] });
+    const scheduledTimer = setInterval(async () => {
+      try {
+        const now = Date.now();
+        const list = schedStore.get('list', []);
+        const due = list.filter((x) => x.at <= now);
+        if (due.length) {
+          schedStore.set('list', list.filter((x) => x.at > now));
+          for (const item of due) {
+            try { await sock.sendMessage(item.chatId, { text: chatFont.apply(item.chatId, `⏰ Scheduled: ${item.text}`) }); } catch (e) { logger.warn({ err: e.message }, 'scheduled send failed'); }
+          }
+        }
+      } catch (e) { logger.warn({ err: e.message }, 'scheduled checker failed'); }
+    }, 15000);
+    scheduledTimer.unref();
+    sock.ev.on('connection.update', ({ connection }) => {
+      if (connection === 'close') clearInterval(scheduledTimer);
     });
 
     // Membership guard plus opt-in group welcome/goodbye messages.

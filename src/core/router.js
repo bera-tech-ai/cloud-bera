@@ -8,6 +8,7 @@ const lastBuild = require('./lastBuild');
 const githubTokenVault = require('../features').githubTokenVault;
 const workSession = require('./workSession');
 const { evaluateCallGate } = require('./callGate');
+const { unwrapMessageContent } = require('../../Library/lib/message-content');
 const { getRememberedMessage, getRememberedMessages } = require('../whatsapp/connection');
 
 /** Unwrap view-once envelopes and confirm the media still has a usable key/path. */
@@ -644,7 +645,7 @@ async function handleIncoming(msg) {
     if (!jid) return;
     // Allow messages sent from the bot's own/session account (e.g. self-chat),
     // but ignore the bot's own outgoing messages to prevent reply loops.
-    if (msg.key.fromMe && autoreply.isBotMessage(msg)) return;
+    if (msg.key.fromMe && (autoreply.isBotMessage(msg) || messageTracker.list(jid).some(key => key.id === msg.key.id))) return;
     if (jid === 'status@broadcast' || jid.endsWith('@broadcast')) return;
     if (String(jid).endsWith('@newsletter')) return; // channels/newsletters are not group chats for the AI
     process._msgCount = (process._msgCount || 0) + 1;
@@ -656,7 +657,7 @@ async function handleIncoming(msg) {
     const selfJids = [sock?.user?.id, sock?.user?.lid,
       sock?.authState?.creds?.me?.id, sock?.authState?.creds?.me?.lid].filter(Boolean);
     let senderJid = isGroup ? msg.key.participant : jid;
-    if (isGroup && msg.key.fromMe) senderJid = selfJids[0] || senderJid;
+    if (msg.key.fromMe) senderJid = selfJids[0] || senderJid;
     if (!senderJid) {
       senderJid = msg.key.participantAlt || msg.key.participantPn
         || msg.key.senderLid || msg.key.senderPn || msg.key.remoteJidAlt || null;
@@ -731,22 +732,8 @@ async function handleIncoming(msg) {
       return;
     }
     
-    // WhatsApp may wrap the real message inside ephemeral/view-once/edit wrappers.
-    // Always unwrap before looking for text, mentions, quoted media, or documents.
-    function unwrapMessage(message) {
-      let cur = message;
-      for (let i = 0; i < 5 && cur; i++) {
-        if (cur.ephemeralMessage?.message) { cur = cur.ephemeralMessage.message; continue; }
-        if (cur.viewOnceMessageV2?.message) { cur = cur.viewOnceMessageV2.message; continue; }
-        if (cur.viewOnceMessage?.message) { cur = cur.viewOnceMessage.message; continue; }
-        if (cur.documentWithCaptionMessage?.message) { cur = cur.documentWithCaptionMessage.message; continue; }
-        if (cur.editedMessage?.message) { cur = cur.editedMessage.message; continue; }
-        break;
-      }
-      return cur;
-    }
-    const unwrappedMt = unwrapMessage(msg.message);
-    if (!unwrappedMt) {
+    const unwrappedMt = unwrapMessageContent(msg.message);
+    if (!Object.keys(unwrappedMt).length) {
       // Common when Baileys failed to decrypt (SessionError) — message key arrives, body is empty.
       if (msg.messageStubType || msg.key?.id) {
         logger.debug({ id: msg.key?.id, remote: jid, stub: msg.messageStubType }, 'skip: empty message body (possible decrypt failure)');
@@ -1883,7 +1870,7 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         const fastCatMenu = t.match(/^([a-z ]+?)\s+menu$/i);
         if (fastCatMenu) { const catText = buildCategoryMenuText(fastCatMenu[1], { isOwner: senderIsOwner, isGroup }); if (catText) return sendText(jid, catText); }
         const statusAlias = t.match(/^(?:\/|!)?(up|ping|ping2|uptime|alive|test)$/i);
-        if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt));
+        if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt), { buttons: [] });
 
         if (perms.isOwner(actorJid) && /^broadcast\s+/i.test(t)) {
           const text = t.replace(/^broadcast\s+/i, '');
@@ -2348,7 +2335,7 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
 
       }
       const statusAlias = cleanText.trim().match(/^(?:\/|!)?(up|ping|ping2|uptime|alive|test)$/i);
-      if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt));
+      if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt), { buttons: [] });
       // Full games module: wordgrid (visual), trivia, scramble, hangman, blackjack, etc.
       try {
         const games = require('../features').games;
@@ -3112,4 +3099,4 @@ User language preference: ${userLang}. Reply in that language when reasonable.`)
   return { handleIncoming };
 }
 
-module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildCategoryMenuText, menuCategories, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction };
+module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildCategoryMenuText, menuCategories, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction, isCoreMenuCommand, stripBotAddress };
