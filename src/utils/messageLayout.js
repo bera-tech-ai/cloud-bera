@@ -14,7 +14,7 @@ function commandCard(title, message, icon = 'ℹ️') {
 function commandResponse(message) {
   if (message === null || message === undefined) return message;
   const text = String(message);
-  if (!text.trim() || text.trimStart().startsWith('╭─〘')) return text;
+  if (!text.trim() || text.trimStart().startsWith('╭─')) return text;
   return commandCard('𝐁𝐄𝐑𝐀 𝐀𝐈', text, '🤖');
 }
 
