@@ -3112,4 +3112,4 @@ User language preference: ${userLang}. Reply in that language when reasonable.`)
   return { handleIncoming };
 }
 
-module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildCategoryMenuText, menuCategories, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction };
+module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildCategoryMenuText, menuCategories, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction, isCoreMenuCommand, stripBotAddress };
