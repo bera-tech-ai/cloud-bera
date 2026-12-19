@@ -228,62 +228,19 @@ function resolveButtonAction(buttonReply) {
     || null;
 }
 
-// Numbered category menu (Bera direction, SUBZERO-style layout, Bera AI
-// branding, no buttons): `menu` shows the info box + reply-with-a-number
-// list, quoting it (or a plain number shortly after, same chat+sender)
-// opens that category, `<category> menu` still works, `normal menu` /
-// `all menu` is the full list. No banner image asset exists in the repo,
-// so the menu is text only.
-const MENU_NUMBERED = [
-  { n: 1, key: 'main', label: 'MAIN' },
-  { n: 2, key: 'download', label: 'DOWNLOAD' },
-  { n: 3, key: 'search', label: 'SEARCH' },
-  { n: 4, key: 'ai', label: 'AI' },
-  { n: 5, key: 'tools', label: 'TOOLS' },
-  { n: 6, key: 'group', label: 'GROUP' },
-  { n: 7, key: 'games', label: 'GAMES & FUN' },
-  { n: 8, key: 'owner', label: 'OWNER' },
-  { n: 9, key: 'other', label: 'OTHER' },
-  { n: 10, key: 'all', label: 'ALL MENU' },
-];
+// Categorized menu (Bera direction, no buttons): `menu` lists categories
+// with counts, `<category> menu` shows that category, `normal menu` is full.
 const MENU_CATEGORIES = [
-  { key: 'main', label: '𝐌𝐀𝐈𝐍', aliases: ['main', 'status'] },
-  { key: 'download', label: '𝐃𝐎𝐖𝐍𝐋𝐎𝐀𝐃', aliases: ['download', 'downloads', 'media', 'music'] },
-  { key: 'search', label: '𝐒𝐄𝐀𝐑𝐂𝐇', aliases: ['search', 'lookup'] },
-  { key: 'ai', label: '𝐀𝐈', aliases: ['ai', 'agent', 'bera', 'enhancements'] },
-  { key: 'tools', label: '𝐓𝐎𝐎𝐋𝐒', aliases: ['tools', 'tool', 'utility', 'utilities', 'checker', 'network', 'server', 'api'] },
-  { key: 'group', label: '𝐆𝐑𝐎𝐔𝐏', aliases: ['group', 'groups'] },
-  { key: 'games', label: '𝐆𝐀𝐌𝐄𝐒 & 𝐅𝐔𝐍', aliases: ['games', 'game', 'fun', 'games & fun', 'fun games'] },
-  { key: 'owner', label: '𝐎𝐖𝐍𝐄𝐑', aliases: ['owner', 'owners', 'admin'] },
-  { key: 'other', label: '𝐎𝐓𝐇𝐄𝐑', aliases: ['other', 'github', 'git', 'clone', 'religion', 'quran', 'bible', 'islam', 'extras'] },
+  { key: 'main', label: '𝐌𝐀𝐈𝐍', aliases: ['main', 'status', 'menu'], core: ['Menu & Status'], plugin: [] },
+  { key: 'tools', label: '𝐓𝐎𝐎𝐋𝐒', aliases: ['tools', 'tool', 'utility', 'utilities', 'checker', 'network', 'server', 'api', 'extras'], core: ['Utilities'], plugin: ['𝐂𝐇𝐄𝐂𝐊𝐄𝐑 𝐓𝐎𝐎𝐋𝐒', '𝐒𝐄𝐑𝐕𝐄𝐑 𝐈𝐍𝐅𝐎', '𝐍𝐄𝐓𝐖𝐎𝐑𝐊 (PUBLIC)', '𝐔𝐓𝐈𝐋𝐈𝐓𝐘 𝐋𝐎𝐎𝐊𝐔𝐏', 'API Commands', '𝐄𝐗𝐓𝐑𝐀𝐒'] },
+  { key: 'games', label: '𝐆𝐀𝐌𝐄𝐒', aliases: ['games', 'game', 'fun games'], core: ['Games'], plugin: [] },
+  { key: 'group', label: '𝐆𝐑𝐎𝐔𝐏', aliases: ['group', 'groups'], core: [], plugin: ['𝐆𝐑𝐎𝐔𝐏 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒'] },
+  { key: 'media', label: '𝐌𝐄𝐃𝐈𝐀', aliases: ['media', 'music', 'fun', 'download'], core: [], plugin: ['𝐌𝐔𝐒𝐈𝐂 & 𝐌𝐄𝐃𝐈𝐀', '𝐌𝐄𝐃𝐈𝐀 & 𝐅𝐔𝐍'] },
+  { key: 'agent', label: '𝐀𝐆𝐄𝐍𝐓', aliases: ['agent', 'bera', 'enhancements', 'ai'], core: [], plugin: ['𝐁𝐄𝐑𝐀 𝐄𝐍𝐇𝐀𝐍𝐂𝐄𝐌𝐄𝐍𝐓𝐒'] },
+  { key: 'github', label: '𝐆𝐈𝐓𝐇𝐔𝐁', aliases: ['github', 'git', 'clone'], core: [], plugin: ['𝐆𝐈𝐓𝐇𝐔𝐁', '𝐂𝐋𝐎𝐍𝐄 (PUBLIC)', '𝐆𝐈𝐓𝐇𝐔𝐁 (PUBLIC LOOKUP)'] },
+  { key: 'religion', label: '𝐑𝐄𝐋𝐈𝐆𝐈𝐎𝐍', aliases: ['religion', 'quran', 'bible', 'islam'], core: [], plugin: ['𝐑𝐄𝐋𝐈𝐆𝐈𝐎𝐍 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒', '𝐀𝐋-𝐐𝐔𝐑𝐀𝐍'] },
+  { key: 'owner', label: '𝐎𝐖𝐍𝐄𝐑', aliases: ['owner', 'owners', 'admin'], core: [], plugin: ['Owner Only'] },
 ];
-// Honest mapping of the real command names (from the plugin menu sections
-// + core sections) into the numbered categories. Anything visible that is
-// not named here falls into OTHER, so every listed command is reachable.
-const MENU_NAME_SETS = {
-  main: new Set(('alive runtime owner prefix info version whoami jid chatid creator dashboard botstat profile myprofile capabilities agentcapabilities language speed about support donate').split(' ').concat(['bot info'])),
-  download: new Set(('play video ytvideo download song mp3 tiktok instagram facebook twitter movie ytmp3 ytmp4 ytv yta tiktokdl insta ig igdl fbdl fb xdl twdl soundcloud spotifydl tomp3 toaudio toaud tovn toptt tovoice toimg toimage tovideo tovid todoc todocument tozip readqr').split(' ').concat(['add play', 'wallpaper <query>'])),
-  search: new Set(('search google wiki weather news define lyrics lyrics2 yts spotifysearch anime wikipedia urban slang countryinfo bitcoin btc stock npmsearch npminfo dnscheck iplookup whois ssweb webss ytsearch currency country callingcode population cryptoconvert cryptonews fruit ghuser searchgithub').split(' ').concat(['football news', 'sports news', 'gh user', 'github user/repo'])),
-  ai: new Set(('chatbera voice ask aichat chatbot keithai imagine vision see readtext transcript analyze screenshot agentos acronym antonym eli5 essay expand formal grammar improve paraphrase proofread rephrase rewrite sentiment simplify summarize tldr tone tweet bioai caption2 casual cover debugcode elaborate email eng2code code2eng nameai outline sloganai spellcheck synonym keyword mood codereview translate translate2').split(' ').concat(['chatbera here', 'chatbera group', 'voice auto'])),
-  tools: new Set(('checker subdomain subdomainfinder findsubs yt-monetize ytmonetize ytcheck ai-detect aidetect detectai nsfwcheck nsfw-check fetch get curl urlto urlconvert aesthetic backwards base32 base64 bold charcount clap glitch italic lowercase md5hash morse palindrome repeattext reverse rot13 sha256 smallcaps spoiler strikethrough textinfo uppercase vaporwave wordcount zalgo fancytext compute csvparse hash jwtgen jwtverify mathcalc regextest unitconv yamlparse makeqr genpass passgen uuid shortenurl shorturl shorten fancy calc time date tempmail inbox readmail ocr').split(' ').concat(['check link', 'read this', 'memory backup', 'memory backups', 'memory restore', 'forget fact', 'digest now', 'digest on', 'digest off', 'autoreply <away message>', 'autoreply off', 'awayreply <away message>', 'ar <away message>'])),
-  group: new Set(('tagall hidetag kick promote demote mute unmute grouplink revoke groupinfo members admins welcome goodbye antilink antispam member lookup warnlist clearwarn grouppoll poll2 pin unpin').split(' ')),
-  games: new Set(('joke quote fact 8ball dice rps truth dare compliment insult catfact dadjoke dogfact horoscope meme nhie numfact randomchoice roastme showerthought slots zodiac confession pick randnum advice pickup catfactx dogfactx wyr roast hype hug pat slap wave cuddle kiss poke cry smile dance blush bonk wink nom highfive handhold feed tickle smug happy').split(' ').concat(['would you rather', 'quote of the day', 'sticker battle', 'sticker battle on', 'sticker battle off', 'sticker battle score', 'hug [@user]', 'pat [@user]', 'slap [@user]', 'wave [@user]', 'cuddle [@user]', 'kiss [@user]', 'poke [@user]', 'cry [@user]', 'smile [@user]', 'dance [@user]', 'blush [@user]', 'bonk [@user]', 'wink [@user]', 'nom [@user]', 'highfive [@user]', 'handhold [@user]', 'feed [@user]', 'tickle [@user]', 'smug [@user]', 'happy [@user]'])),
-  owner: new Set(('setprefix autostatusview autostatuslike promo promos cancelpromo broadcast bossblast announceall gstatusall confirm berahost deploy projects project setbhkey setghtoken backup settings mode public private restart shutdown update forward sendto statuspost poststatus vv vvdm vvsave toggles botsettings autoread autotyping autobio anticall antiviewonce backupnow projects2 rememberproject vpsinfo vps').split(' ')),
-};
-const MENU_SECTION_CATEGORY = {
-  'Menu & Status': 'main',
-  Games: 'games',
-  Utilities: 'tools',
-  '𝐂𝐇𝐄𝐂𝐊𝐄𝐑 𝐓𝐎𝐎𝐋𝐒': 'tools',
-  '𝐒𝐄𝐑𝐕𝐄𝐑 𝐈𝐍𝐅𝐎': 'main',
-  '𝐌𝐔𝐒𝐈𝐂 & 𝐌𝐄𝐃𝐈𝐀': 'download',
-  '𝐆𝐈𝐓𝐇𝐔𝐁': 'owner',
-  '𝐍𝐄𝐓𝐖𝐎𝐑𝐊 (PUBLIC)': 'tools',
-  '𝐔𝐓𝐈𝐋𝐈𝐓𝐘 𝐋𝐎𝐎𝐊𝐔𝐏': 'search',
-  '𝐌𝐄𝐃𝐈𝐀 & 𝐅𝐔𝐍': 'games',
-  '𝐆𝐑𝐎𝐔𝐏 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒': 'group',
-  'Owner Only': 'owner',
-};
 function visiblePluginSections({ isOwner = false, isGroup = false } = {}) {
   return commandPlugins.getMenuSections()
     .filter(({ title }) => {
@@ -298,123 +255,89 @@ function visiblePluginSections({ isOwner = false, isGroup = false } = {}) {
     }))
     .filter(({ commands }) => commands.length);
 }
-// Unique visible commands with their category. Owner-only and group-only
-// commands are excluded for non-owners / DMs so counts stay honest.
-function menuUniverse({ isOwner = false, isGroup = false } = {}) {
-  const entries = new Map();
-  const add = (name, core, sectionTitle) => {
-    const key = String(name).toLowerCase();
-    if (entries.has(key)) return;
-    let category = null;
-    for (const [cat, set] of Object.entries(MENU_NAME_SETS)) {
-      if (set.has(key)) { category = cat; break; }
-    }
-    if (!category) category = MENU_SECTION_CATEGORY[sectionTitle] || 'other';
-    if (!isOwner && category === 'owner') return;
-    if (!isGroup && category === 'group') return;
-    entries.set(key, { name: String(name), core: !!core, category });
-  };
-  for (const { title, commands } of CORE_NORMAL_MENU_SECTIONS) {
-    for (const name of commands) {
-      if (title === 'Utilities' && !isOwner && name === 'setprefix') continue;
-      add(name, true, title);
-    }
-  }
-  for (const { title, commands } of visiblePluginSections({ isOwner, isGroup })) {
-    for (const name of commands) add(name, false, title);
-  }
-  return [...entries.values()];
-}
-function menuCategories(opts = {}) {
-  const universe = menuUniverse(opts);
+function menuCategories({ isOwner = false, isGroup = false } = {}) {
+  const plugins = visiblePluginSections({ isOwner, isGroup });
   return MENU_CATEGORIES.map((cat) => {
-    const commands = universe.filter((e) => e.category === cat.key);
-    return {
-      ...cat,
-      count: commands.length,
-      sections: commands.length ? [{ title: cat.label, commands: commands.map((e) => e.name), entries: commands }] : [],
-    };
-  });
+    const sections = [
+      ...CORE_NORMAL_MENU_SECTIONS.filter(({ title }) => cat.core.includes(title))
+        .map(({ title, commands }) => ({ title, commands: title === 'Utilities' && !isOwner ? commands.filter((n) => n !== 'setprefix') : commands, core: true })),
+      ...plugins.filter(({ title }) => cat.plugin.includes(title)).map((s) => ({ ...s, core: false })),
+    ].filter(({ commands }) => commands.length);
+    const count = new Set(sections.flatMap(({ commands }) => commands.map((c) => c.toLowerCase()))).size;
+    return { ...cat, sections, count };
+  }).filter(({ count }) => count > 0);
 }
 function findMenuCategory(name, opts = {}) {
   const key = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
   return menuCategories(opts).find((cat) => cat.key === key || cat.aliases.includes(key)) || null;
 }
 function buildCategoryMenuText(name, { isOwner = false, isGroup = false } = {}) {
-  const key = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (key === 'all' || key === 'all menu') return buildNormalMenuText({ isOwner, isGroup });
   const cat = findMenuCategory(name, { isOwner, isGroup });
   if (!cat) return null;
-  if (cat.key === 'owner' && !isOwner) {
-    return `╭──────────────────◇\n│ ◈ *OWNER MENU*\n├──────────────────\n│ ▦ Owner only — Bruce Bera\n╰──────────────────◇\n\nType \`menu\` for categories.\n\n│ © Bera AI by Bruce Bera`;
-  }
-  if (cat.key === 'group' && !isGroup) {
-    return `╭──────────────────◇\n│ ◈ *GROUP MENU*\n├──────────────────\n│ ▦ Use this in a group\n╰──────────────────◇\n\nType \`menu\` for categories.\n\n│ © Bera AI by Bruce Bera`;
-  }
   const prefix = commandPlugins.getPrefix();
-  const entries = cat.sections[0]?.entries || [];
-  const body = entries.map((e) => `│ ▦ \`${e.core ? '' : prefix}${e.name}\``).join('\n');
-  return `╭──────────────────◇\n│ ◈ *${cat.label} 𝐌𝐄𝐍𝐔*\n├──────────────────\n│ ▦ ${cat.count} commands\n├──────────────────\n${body}\n╰──────────────────◇\n\nType \`menu\` for categories · \`normal menu\` for all commands\n\n│ © Bera AI by Bruce Bera`;
+  const body = cat.sections.map(({ title, commands, core }) => [
+    `│ ❐➻ *${title}*`,
+    ...commands.map((cmd) => `│ ❐➻ \`${core ? '' : prefix}${cmd}\``),
+  ].join('\n')).join('\n│\n');
+  return `╭─〘 *${cat.label} 𝐌𝐄𝐍𝐔* 〙\n│ ❐➻ ${cat.count} commands\n│\n${body}\n│\n│ ❐➻ Type \`menu\` for categories\n│ ❐➻ Type \`normal menu\` for all commands\n╰──────────⊷`;
 }
 
 function isCoreMenuCommand(input) {
   const text = String(input || '').trim().toLowerCase();
-  if (text === 'all menu') return true;
-  if (/^(?:[a-z &]+)\s+menu$/.test(text) && findMenuCategory(text.replace(/\s+menu$/, ''), { isOwner: true, isGroup: true })) return true;
+  if (/^(?:[a-z ]+)\s+menu$/.test(text) && findMenuCategory(text.replace(/\s+menu$/, ''), { isOwner: true, isGroup: true })) return true;
   return CORE_NORMAL_MENU_SECTIONS.some(({ commands }) => commands.some((name) => {
     const candidate = name.toLowerCase();
     return text === candidate || (!EXACT_CORE_COMMANDS.has(candidate) && text.startsWith(`${candidate} `));
   }));
 }
 
-// Plain-number menu replies: remembered per chat+sender for 5 minutes
-// after a menu is shown. Quoting the menu works any time.
-const MENU_REPLY_TTL_MS = 5 * 60 * 1000;
-const menuReplyState = new Map();
-function rememberMenuShown(chatId, senderKey) {
-  if (!chatId || !senderKey) return;
-  menuReplyState.set(`${chatId}:${senderKey}`, Date.now());
-  if (menuReplyState.size > 500) menuReplyState.clear();
-}
-function resolveMenuNumberReply({ text, chatId, senderKey, quotedText = '', now = Date.now() } = {}) {
-  const match = String(text || '').trim().match(/^[.!/]?(\d{1,2})$/);
-  if (!match) return null;
-  const entry = MENU_NUMBERED.find((m) => m.n === Number(match[1]));
-  if (!entry) return null;
-  const quotedMenu = /REPLY WITH A NUMBER/i.test(String(quotedText || ''))
-    && /BERA AI/i.test(String(quotedText || ''));
-  if (quotedMenu) return entry.key;
-  const shownAt = menuReplyState.get(`${chatId}:${senderKey}`);
-  if (shownAt && now - shownAt <= MENU_REPLY_TTL_MS) return entry.key;
-  return null;
-}
-
 function buildMenuText(opts = false) {
-  const { isOwner = false, isGroup = false, senderName = '' } = typeof opts === 'object' && opts !== null ? opts : { isOwner: !!opts };
-  const user = String(senderName || '').replace(/[\r\n*_`~]+/g, ' ').trim().slice(0, 40) || 'Developer Bera';
-  const prefix = commandPlugins.getPrefix() || '.';
-  const mode = obsidian.isGlobalPrivate() ? 'PRIVATE' : 'PUBLIC';
-  const total = menuUniverse({ isOwner, isGroup }).length;
-  const ramMb = Math.round(process.memoryUsage().rss / 1048576);
-  const totalRamMb = Math.round(require('os').totalmem() / 1048576);
-  const numbered = MENU_NUMBERED.map((m) => `${m.n}. *${m.label}*`).join('\n');
-  return `╭──────────────────◇
-│ ◈ *BERA AI*
-├──────────────────
-│ ▦ USER ○— ${user}
-│ ▦ OWNER ○— Bruce Bera
-│ ▦ PREFIX ○— ${prefix}
-│ ▦ MODE ○— ${mode}
-│ ▦ UPTIME ○— ${formatCommandUptime()}
-│ ▦ RAM ○— ${ramMb}MB / ${totalRamMb}MB
-│ ▦ COMMANDS ○— ${total}
-╰──────────────────◇
+  const { isOwner = false, isGroup = false } = typeof opts === 'object' && opts !== null ? opts : { isOwner: !!opts };
+  const version = '3.0.0';
+  const mode = obsidian.getGlobalMode();
+  const prefix = commandPlugins.getPrefix() || 'None';
+  const uptimeSeconds = Math.floor(process.uptime());
+  const days = Math.floor(uptimeSeconds / 86400);
+  const hours = Math.floor((uptimeSeconds % 86400) / 3600);
+  const minutes = Math.floor((uptimeSeconds % 3600) / 60);
+  const uptime = [days && `${days}d`, hours && `${hours}h`, `${minutes}m`].filter(Boolean).join(' ');
+  const now = new Date();
+  const nairobiTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Nairobi',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+  const nairobiHour = Number(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Nairobi', hour: '2-digit', hour12: false,
+  }).format(now));
+  const greetEmoji = nairobiHour < 12 ? '☀️' : nairobiHour < 18 ? '🌤️' : '🌙';
+  const categories = menuCategories({ isOwner, isGroup });
+  const total = categories.reduce((n, c) => n + c.count, 0);
+  const categoryLines = categories.map((c) => `│ ❐➻ *${c.label}* (${c.count}) — \`${c.key} menu\``).join('\n');
+  return `╭─〘 *𝐁𝐄𝐑𝐀 𝐀𝐈* 〙
+┃❍ ʙᴏᴛ ɴᴀᴍᴇ 「 *𝗕𝗘𝗥𝗔 𝗔𝗜* 」
+┃❍ ᴠᴇʀsɪᴏɴ : ${version}
+┃❍ ᴏᴡɴᴇʀ : 𝗕𝗥𝗨𝗖𝗘 𝗕𝗘𝗥𝗔
+┃❍ ᴍᴏᴅᴇ : ${mode}
+┃❍ ʀᴜɴᴛɪᴍᴇ : ${uptime}
+┃❍ ᴘʀᴇғɪx : 「 *${prefix}* 」
+┃❍ ᴘʟᴀᴛғᴏʀᴍ : ${process.platform}
+┃ 🕒 ${nairobiTime} ${greetEmoji}
+╰──────────⊷
 
-◈ REPLY WITH A NUMBER
-
-${numbered}
-
-│ © Bera AI by Bruce Bera`;
+╭─〘 *𝐌𝐀𝐈𝐍 𝐌𝐄𝐍𝐔* 〙
+│ ❐➻ ${total} commands in ${categories.length} categories
+│
+${categoryLines}
+│
+│ ❐➻ Type \`<category> menu\` e.g. \`tools menu\`
+│ ❐➻ Type \`normal menu\` for all commands
+│ ❐➻ Talk: \`bera <message>\` · Agent: \`agent <task>\`
+╰──────────⊷`;
 }
 
 function buildAboutText() {
@@ -929,21 +852,6 @@ async function handleIncoming(msg) {
       }
       // Never reply to the sender just because a view-once message was posted or tagged.
       return;
-    }
-
-    // Numbered menu reply: quoting the menu, or a plain 1-10 shortly
-    // after it was shown to this sender in this chat.
-    const menuNumberKey = resolveMenuNumberReply({
-      text: cleanText || rawText,
-      chatId: jid,
-      senderKey: numFromJid(senderJid) || senderJid,
-      quotedText: gate.quotedCallText || '',
-    });
-    if (menuNumberKey) {
-      rememberMenuShown(jid, numFromJid(senderJid) || senderJid);
-      if (menuNumberKey === 'all') return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
-      const catText = buildCategoryMenuText(menuNumberKey, { isOwner: senderIsOwner, isGroup });
-      if (catText) return sendText(jid, catText);
     }
 
     const onlyBotTag = (mentionedBot && !callText.replace(/@[^\s]+/gu, '').trim())
@@ -1967,12 +1875,12 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         }
         // daily question removed
         // group challenge removed
-        if (/^(?:normal\s+menu|all\s+commands|all\s+menu)$/i.test(t)) return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
+        if (/^(?:normal\s+menu|all\s+commands)$/i.test(t)) return sendText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
         if (/^(?:bot info|about bera|about)$/i.test(t)) return sendText(jid, buildAboutText());
         if (/^(?:support|help support)$/i.test(t)) return sendText(jid, buildSupportText());
         if (/^(?:capabilities|agent capabilities|what can you do)$/i.test(t)) return sendText(jid, buildCapabilitiesText());
-        if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(t)) { rememberMenuShown(jid, numFromJid(senderJid) || senderJid); return sendText(jid, buildMenuText({ isOwner: senderIsOwner, isGroup, senderName: msg.pushName || senderName?.(senderJid, isGroup ? jid : null) || '' })); }
-        const fastCatMenu = t.match(/^([a-z &]+?)\s+menu$/i);
+        if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(t)) return sendText(jid, buildMenuText({ isOwner: senderIsOwner, isGroup }));
+        const fastCatMenu = t.match(/^([a-z ]+?)\s+menu$/i);
         if (fastCatMenu) { const catText = buildCategoryMenuText(fastCatMenu[1], { isOwner: senderIsOwner, isGroup }); if (catText) return sendText(jid, catText); }
         const statusAlias = t.match(/^(?:\/|!)?(up|ping|ping2|uptime|alive|test)$/i);
         if (statusAlias) return sendText(jid, statusCommandCard(statusAlias[1], commandStartedAt));
@@ -2215,7 +2123,7 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
     try {
       // --- 3. tiny built-ins that don't need the model ---
       const coreText = commandPlugins.parseCommand(cleanText.trim()).text.trim();
-      if (/^(?:normal\s+menu|all\s+commands|all\s+menu)$/i.test(coreText)) {
+      if (/^(?:normal\s+menu|all\s+commands)$/i.test(coreText)) {
         return sendCommandText(jid, buildNormalMenuText({ isOwner: senderIsOwner, isGroup }));
       }
       if (/^(?:bot info|about bera|about)$/i.test(coreText)) {
@@ -2228,10 +2136,9 @@ if (/^(self[- ]?fix|fix yourself|health check)$/i.test(rawText) && perms.isOwner
         return sendText(jid, buildCapabilitiesText());
       }
       if (/^(?:help|menu|main\s+menu|commands|bot commands)$/i.test(coreText)) {
-        rememberMenuShown(jid, numFromJid(senderJid) || senderJid);
-        return sendText(jid, buildMenuText({ isOwner: senderIsOwner, isGroup, senderName: msg.pushName || senderName?.(senderJid, isGroup ? jid : null) || '' }));
+        return sendText(jid, buildMenuText({ isOwner: senderIsOwner, isGroup }));
       }
-      const catMenu = coreText.match(/^([a-z &]+?)\s+menu$/i);
+      const catMenu = coreText.match(/^([a-z ]+?)\s+menu$/i);
       if (catMenu) {
         const catText = buildCategoryMenuText(catMenu[1], { isOwner: senderIsOwner, isGroup });
         if (catText) return sendText(jid, catText);
@@ -3205,4 +3112,4 @@ User language preference: ${userLang}. Reply in that language when reasonable.`)
   return { handleIncoming };
 }
 
-module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildCategoryMenuText, menuCategories, menuUniverse, MENU_NUMBERED, rememberMenuShown, resolveMenuNumberReply, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction };
+module.exports = { makeRouter, buildMenuText, buildNormalMenuText, buildCategoryMenuText, menuCategories, buildAboutText, buildSupportText, buildCapabilitiesText, resolveButtonAction };

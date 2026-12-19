@@ -99,34 +99,14 @@ const assert = require('assert');
     const { evaluateCallGate } = require('../src/core/callGate');
     commandPrefix.setPrefix('.');
     try {
-      const main = router.buildMenuText({ isOwner: true, isGroup: true, senderName: 'Developer Bera' });
-      // SUBZERO-style numbered menu, Bera AI branding, real values.
-      assert.ok(/◈ \*BERA AI\*/.test(main) && /USER ○— Developer Bera/.test(main), main);
-      assert.ok(/OWNER ○— Bruce Bera/.test(main) && /PREFIX ○— \./.test(main), main);
-      assert.ok(/MODE ○— (PUBLIC|PRIVATE)/.test(main) && /UPTIME ○— \d+s/.test(main), main);
-      assert.ok(/RAM ○— \d+MB \/ \d+MB/.test(main) && /COMMANDS ○— \d+/.test(main), main);
-      assert.ok(/REPLY WITH A NUMBER/.test(main), main);
-      for (const line of ['1. *MAIN*', '2. *DOWNLOAD*', '3. *SEARCH*', '4. *AI*', '5. *TOOLS*', '6. *GROUP*', '7. *GAMES & FUN*', '8. *OWNER*', '9. *OTHER*', '10. *ALL MENU*']) {
-        assert.ok(main.includes(line), line);
-      }
-      assert.ok(/© Bera AI by Bruce Bera/.test(main) && !/SUBZERO|MR FRANK|tap a button/i.test(main), main);
+      const main = router.buildMenuText({ isOwner: true, isGroup: true });
+      assert.ok(/𝐌𝐀𝐈𝐍 𝐌𝐄𝐍𝐔/.test(main) && /𝐓𝐎𝐎𝐋𝐒.*\(\d+\)/.test(main) && /tools menu/.test(main), main);
+      assert.ok(!/tap a button/i.test(main));
       assert.ok(router.menuCategories({ isOwner: true, isGroup: true }).every((c) => c.count > 0));
       const tools = router.buildCategoryMenuText('tools', { isOwner: true, isGroup: true });
       assert.ok(/𝐓𝐎𝐎𝐋𝐒 𝐌𝐄𝐍𝐔/.test(tools) && tools.length > 200, tools);
       assert.ok(/coinflip/.test(router.buildCategoryMenuText('games', { isOwner: true, isGroup: true })));
-      assert.ok(/bossblast/.test(router.buildCategoryMenuText('owner', { isOwner: true, isGroup: true })));
-      assert.ok(/chatbera/.test(router.buildCategoryMenuText('agent', { isOwner: true, isGroup: true })));
-      assert.ok(/Owner only/.test(router.buildCategoryMenuText('owner', { isOwner: false, isGroup: true })));
-      // Number reply: quoted menu any time; plain number shortly after
-      // in same chat+sender; stale/other-sender plain numbers ignored.
-      assert.strictEqual(router.resolveMenuNumberReply({ text: '5', chatId: '1@g.us', senderKey: '2547', quotedText: main }), 'tools');
-      assert.strictEqual(router.resolveMenuNumberReply({ text: '10', chatId: '1@g.us', senderKey: '2547', quotedText: main }), 'all');
-      assert.strictEqual(router.resolveMenuNumberReply({ text: '5', chatId: '1@g.us', senderKey: '2547' }), null);
-      router.rememberMenuShown('1@g.us', '2547');
-      assert.strictEqual(router.resolveMenuNumberReply({ text: '2', chatId: '1@g.us', senderKey: '2547' }), 'download');
-      assert.strictEqual(router.resolveMenuNumberReply({ text: '2', chatId: '1@g.us', senderKey: '9999' }), null);
-      assert.strictEqual(router.resolveMenuNumberReply({ text: '2', chatId: '1@g.us', senderKey: '2547', now: Date.now() + 6 * 60 * 1000 }), null);
-      assert.strictEqual(router.resolveMenuNumberReply({ text: '11', chatId: '1@g.us', senderKey: '2547', quotedText: main }), null);
+      assert.ok(/bossblast/.test(router.buildCategoryMenuText('agent', { isOwner: true, isGroup: true })));
       assert.strictEqual(router.buildCategoryMenuText('nope', { isOwner: true, isGroup: true }), null);
       assert.ok(/bossblast/.test(router.buildNormalMenuText({ isOwner: true, isGroup: true })));
       for (const text of ['tools menu', 'games menu', 'agent do a task', 'bera hello there']) {
