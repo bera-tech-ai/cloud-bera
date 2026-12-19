@@ -147,6 +147,9 @@ const assert = require('assert');
         isCoreMenuCommand: () => false,
         numFromJid: (j) => String(j).split('@')[0],
       };
+      const { isCoreMenuCommand: _omit, ...gateDepsNoCore } = gateDeps;
+      const menuGate = evaluateCallGate({ ...gateDepsNoCore, mt: { conversation: 'menu' }, msg: { key: { remoteJid: '1@g.us', participant: '2547@s.whatsapp.net' } } });
+      assert.ok(menuGate, 'callGate must not crash without isCoreMenuCommand injected');
       const agentGate = evaluateCallGate({ ...gateDeps, mt: { conversation: 'agent build a site' }, msg: { key: { remoteJid: '1@g.us', participant: '2547@s.whatsapp.net' } } });
       assert.strictEqual(agentGate.isAddressed, true); assert.strictEqual(agentGate.cleanText, 'build a site');
       const beraGate = evaluateCallGate({ ...gateDeps, mt: { conversation: 'bera hello' }, msg: { key: { remoteJid: '1@g.us', participant: '2547@s.whatsapp.net' } } });

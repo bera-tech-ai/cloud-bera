@@ -25,7 +25,7 @@ function evaluateCallGate({
   stripBotAddress,
   botNameWordPattern,
   botNamePattern,
-  isCoreMenuCommand,
+  isCoreMenuCommand = () => false,
   numFromJid,
 }) {
   const rawText = (mt.conversation || mt.extendedTextMessage?.text || mt.imageMessage?.caption || mt.videoMessage?.caption || '').trim();
@@ -107,7 +107,7 @@ function evaluateCallGate({
     .test(cleanText || callText || '');
 
   const parsedCoreText = commandPlugins.parseCommand(cleanText).text;
-  const builtInCommand = isCoreMenuCommand(parsedCoreText)
+  const builtInCommand = (typeof isCoreMenuCommand === 'function' ? isCoreMenuCommand(parsedCoreText) : false)
     || /^(?:help|menu|commands|normal menu|(?:\/|!)?(?:up|ping|ping2|uptime|alive|test))$/i.test(cleanText)
     || /^(?:\/|!)?(?:forget\s+me|clear\s+(?:all\s+)?(?:cached\s+)?memory|clear\s+(?:chat|this\s+chat'?s)\s+memory|clear\s+memory\s+(?:all|here)|reset\s+(?:the\s+)?(?:whole\s+|all\s+|bot\s+)?memory|resetmemory|wipe\s+(?:all\s+)?memory)$/i.test(cleanText)
     || /^(?:\/|!)?(?:autostatus(?:\s+view)?(?:\s+(?:on|off|enable|disable|status))?|autotyping(?:\s+(?:on|off|enable|disable|status))?)$/i.test(cleanText)
