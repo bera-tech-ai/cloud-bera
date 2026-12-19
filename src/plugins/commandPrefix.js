@@ -36,10 +36,6 @@ function parseCommand(input) {
   if (prefix && raw.startsWith(prefix)) {
     return { text: raw.slice(prefix.length).trimStart(), hadPrefix: true, prefix };
   }
-  // Keep the old health and menu shortcuts usable when no custom prefix is set.
-  if (!prefix && /^[.!/](?:up|ping|ping2|uptime|alive|test|menu|help|commands|normal menu)$/i.test(raw)) {
-    return { text: raw.slice(1), hadPrefix: true, prefix };
-  }
   return { text: raw, hadPrefix: false, prefix };
 }
 
@@ -47,7 +43,7 @@ function parseCommand(input) {
 // prefix. Buttons send these exact texts (e.g. 'Main menu', 'Support'), so
 // gating them behind the prefix breaks every button tap.
 const PREFIX_EXEMPT_EXACT = new Set([
-  'menu', 'main menu', 'normal menu', 'all commands', 'commands', 'bot commands',
+  'menu', 'main menu', 'normal menu', 'all commands', 'all menu', 'commands', 'bot commands',
   'help', 'support', 'help support', 'about', 'about bera', 'bot info',
   'capabilities', 'agent capabilities', 'what can you do',
   'ping', 'ping2', 'up', 'alive', 'uptime', 'test',
@@ -61,7 +57,7 @@ function isPrefixExempt(commandText) {
   if (/^(?:hi+|hello+|hey+|hallo|habari|jambo|mambo|sasa|niaje|good\s+(?:morning|afternoon|evening|night))\b/.test(text)) return true;
   // Agent/chat calls and category menus never need the prefix (Bera direction).
   if (/^(?:bera|agent)(?:\s|$)/.test(text)) return true;
-  if (/^[a-z ]+\s+menu$/.test(text)) return true;
+  if (/^[a-z &]+\s+menu$/.test(text)) return true;
   return /^(?:setprefix(?:\s|$)|owner\s+(?:menu|help|commands)(?:\s|$)|group\s+(?:menu|help|commands)(?:\s|$))/i.test(text);
 }
 
